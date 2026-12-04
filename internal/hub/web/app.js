@@ -25,15 +25,24 @@ const selection = {
 };
 let pendingSelect = selection.get() || store.get("mux.selected"); // until its tab shows up
 const terms = new Map();         // tab key -> {key, term, fit, ws, el, closed, retry}
+const views = new Map();         // browser tab key -> its page (ensureView)
 const lastStatus = new Map();    // tab key -> status, for notifications
 
 const STATUS_TEXT = { starting: "Starting", working: "Working", ready: "Ready", idle: "Idle", "needs-you": "Needs you", exited: "Exited", stopped: "Stopped" };
 // What a tab runs, as New tab and the menus name it.
-const TAB_KINDS = ["claude", "terminal"];
-const TAB_KIND_TEXT = { claude: "Claude", terminal: "Terminal" };
-const newLabel = (kind) => "New " + (kind === "terminal" ? "terminal" : TAB_KIND_TEXT[kind]);
+const TAB_KINDS = ["claude", "terminal", "browser"];
+const TAB_KIND_TEXT = { claude: "Claude", terminal: "Terminal", browser: "Browser" };
+const newLabel = (kind) => ({ claude: "New Claude", terminal: "New terminal", browser: "New browser tab" })[kind];
+// Every New has a key, which works without opening a menu.
+const ALT = isMac ? "⌥" : "Alt+";
+const SHIFT_ALT = isMac ? "⇧⌥" : "Shift+Alt+";
+const SHIFT_MOD = isMac ? "⇧⌘" : "Ctrl+Shift+";
+const NEW_KEYS = { claude: ALT + "N", terminal: ALT + "T", browser: ALT + "B" };
+const GROUP_KEY = SHIFT_ALT + "N";
+// claudeLike: the tab runs claude, its own or one typed in a terminal.
+const claudeLike = (t) => t.kind === "claude" || !!t.runsClaude;
 // Claude's frequent flags, offered as checkboxes under the arguments.
-const FLAGS_BY_KIND = { claude: ["--dangerously-skip-permissions", "--chrome"], terminal: [] };
+const FLAGS_BY_KIND = { claude: ["--dangerously-skip-permissions", "--chrome"], terminal: [], browser: [] };
 const FLAGS = FLAGS_BY_KIND.claude; // the ones before v0.8, which only ran claude
 const FLAG_SHORT = { "--dangerously-skip-permissions": "skip permissions", "--chrome": "chrome" };
 const KIND_TEXT = { local: "This machine", ssh: "SSH host", docker: "Docker container", wsl: "WSL distro" };
@@ -212,8 +221,8 @@ const api = (env, method, path, body) => request(method, `/env/${encodeURICompon
 
 // streamLines POSTs to url and hands each JSON line of the answer to onMsg
 // as it comes.
-async function streamLines(url, onMsg) {
-  const res = await fetch(url, { method: "POST" });
+async function streamLines(url, onMsg, body) {
+  const res = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { method: "POST" });
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || res.statusText);
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = "";
@@ -251,9 +260,10 @@ const home = (p) => String(p || "").replace(/^\/(Users|home)\/[^/]+/, "~");
 const base = (p) => String(p || "").replace(/[/\\]+$/, "").split(/[/\\]/).pop();
 // waiting: the tab waits for you. A terminal never does: its finished
 // commands show in the tree only.
-const waiting = (t) => t.kind !== "terminal" && (t.status === "needs-you" || (t.status === "ready" && t.unseen));
-// seenNot: finished, or changed, while you looked elsewhere (a green halo).
-const seenNot = (t) => t.unseen && (t.status === "ready" || t.status === "idle");
+const waiting = (t) => claudeLike(t) && (t.status === "needs-you" || (t.status === "ready" && t.unseen));
+// seenNot: finished, or changed, while you looked elsewhere (a green halo);
+// a browser tab whose page reloaded by itself (a dev server) counts too.
+const seenNot = (t) => (t.unseen && (t.status === "ready" || t.status === "idle")) || (t.kind === "browser" && !!views.get(t.key)?.fresh);
 const tab = (key) => tabs.find((t) => t.key === key);
 const env = (name) => envs.find((e) => e.name === name);
 const dead = (t) => t.status === "exited" || t.status === "stopped";
@@ -265,7 +275,7 @@ const groupOf = (name, id) => groupsIn(name).find((g) => g.id === id);
 const rank = (t) => (t.status === "needs-you" ? 0 : seenNot(t) ? 1 : 2);
 const hasAgent = (name, kind) => !!backendOf(name)?.agents?.[kind]?.path;
 // canStart: the environment can start a tab of kind; a terminal needs no agent.
-const canStart = (name, kind = "claude") => env(name)?.state === "connected" && (kind === "terminal" || hasAgent(name, kind));
+const canStart = (name, kind = "claude") => env(name)?.state === "connected" && (kind !== "claude" || hasAgent(name, kind));
 // health: ok (connected), problem (failed) or connecting. A missing agent
 // isn't the environment's problem: it is asked about when a tab of it starts.
 function health(e) {
@@ -369,7 +379,8 @@ function glyphLook(t) {
   if (seenNot(t)) return { color: "ready", halo: "ready-halo" };
   if (t.status === "working") return { color: "working" };
   if (t.status === "starting") return { color: "working", dim: true };
-  if (t.status === "idle" || t.kind !== "claude") return { color: "muted" };
+  if (t.kind === "browser") return views.get(t.key)?.loading ? { color: "working" } : { color: "muted" };
+  if (t.status === "idle" || !claudeLike(t)) return { color: "muted" };
   return { color: "ready" };
 }
 // glyphKind is the shape a tab shows: a terminal running claude shows
@@ -477,19 +488,43 @@ function tabRow(t, depth, path) {
   const cls = ["trow", "tab", selected === t.key && "active", dead(t) && "dead"].filter(Boolean).join(" ");
   const mark = hasStartup(t) ? `<span class="mark" title="Startup message: ${esc(t.resumeMessage)}">↻</span>` : "";
   const name = editing?.fid === fid ? renameBox(fid, t.name, "Tab name") : `<span class="name">${esc(t.name)}</span>${mark}`;
+  const where = t.kind === "browser" ? pageAddress(t) : home(t.cwd);
   return `<div class="${cls}" role="treeitem" aria-level="${depth + 1}" aria-selected="${selected === t.key}" tabindex="-1" data-fid="${esc(fid)}" data-kind="tab" data-key="${esc(t.key)}" data-env="${esc(t.env)}" data-node="${esc(t.id)}" data-parent="${esc(t.parent || "")}" data-depth="${depth}" data-path="${esc(path.join("/"))}"
-    style="padding-left:${pad(depth) + 4}px" title="${esc(STATUS_TEXT[t.status] || t.status)} for ${ago(t.statusSince)} · ${esc(home(t.cwd))}" draggable="true">${guides(depth)}
+    style="padding-left:${pad(depth) + 4}px" title="${esc(statusWord(t)[0])}${t.kind === "browser" ? "" : ` for ${ago(t.statusSince)}`} · ${esc(where)}" draggable="true">${guides(depth)}
     ${glyph(t.kind, t)}<span class="lines"><span class="line1">${name}</span>
-    ${page.tabRows === "one" ? "" : `<span class="cwd">${esc(home(t.cwd))}</span>`}</span></div>`;
+    ${page.tabRows === "one" ? "" : `<span class="cwd">${esc(where)}</span>`}</span></div>`;
 }
 
 // Above the terminal: the name, where it runs, and … for Tab settings.
+const MORE = `<button class="icon-btn" id="tabMore" title="Tab settings (${MOD}I)" aria-label="Tab settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>`;
+const ICON = (d, extra = "") => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${extra}><path d="${d}"/></svg>`;
 function renderHead() {
   const t = tab(selected);
+  $("head").classList.remove("loading");
   if (!t) { $("head").innerHTML = `<span class="crumb">Pick a tab on the left.</span>`; return; }
-  const crumb = [crumbOf(t), home(t.cwd), t.branch].filter(Boolean).join("  ·  ");
-  $("head").innerHTML = `<span class="tname">${esc(t.name)}</span><span class="crumb" title="${esc(t.cwd)}">${esc(crumb)}</span>
-    <button class="icon-btn" id="tabMore" title="Tab settings (${MOD}I)" aria-label="Tab settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>`;
+  if (t.kind === "browser") { renderPageHead(t); return; }
+  const crumb = [crumbOf(t), home(t.cwd), t.branch, t.kind === "terminal" && t.runsClaude && "claude in a terminal"].filter(Boolean).join("  ·  ");
+  $("head").innerHTML = `<span class="tname">${esc(t.name)}</span><span class="crumb" title="${esc(t.cwd)}">${esc(crumb)}</span>${MORE}`;
+}
+// A browser tab's line: the name, where it is, back, forward, reload (stop
+// while loading), the address (Enter goes), open in the default browser, ….
+function renderPageHead(t) {
+  const v = views.get(t.key);
+  const typing = document.activeElement?.id === "pAddr";
+  if (typing && $("head").dataset.key === t.key) { $("head").classList.toggle("loading", !!v?.loading); syncNav(v); return; }
+  $("head").dataset.key = t.key;
+  $("head").classList.toggle("loading", !!v?.loading);
+  $("head").innerHTML = `<span class="tname">${esc(t.name)}</span><span class="crumb short">${esc(crumbOf(t))}</span>
+    <button class="icon-btn" id="pBack" title="Back (${MOD}[)" aria-label="Back">${ICON("m15 18-6-6 6-6")}</button>
+    <button class="icon-btn" id="pFwd" title="Forward (${MOD}])" aria-label="Forward">${ICON("m9 18 6-6-6-6")}</button>
+    <button class="icon-btn" id="pReload" title="${v?.loading ? "Stop" : `Reload (${MOD}R)`}" aria-label="${v?.loading ? "Stop" : "Reload"}">${v?.loading ? ICON("M18 6 6 18M6 6l12 12") : ICON("M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5")}</button>
+    <input class="addr" id="pAddr" value="${esc(pageAddress(t))}" spellcheck="false" autocomplete="off" aria-label="Address">
+    <button class="icon-btn" id="pOut" title="Open in your default browser" aria-label="Open in your default browser">${ICON("M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5")}</button>${MORE}`;
+  syncNav(v);
+}
+function syncNav(v) {
+  if ($("pBack")) $("pBack").disabled = !v?.ready;
+  if ($("pFwd")) $("pFwd").disabled = !v?.ready;
 }
 
 function renderUpdate() {
@@ -737,6 +772,112 @@ function dropTerm(key) {
   terms.delete(key);
 }
 
+// ---------- browser tabs ----------
+// A browser tab's page is a frame on the hub's proxy for its origin
+// (internal/hub/browse.go), which reaches the address from the tab's
+// environment. The frame is another origin: the agent the proxy adds to
+// each page tells this window where it is and does back, forward, reload
+// and stop for it (page-agent.js). A frame stays loaded while another tab
+// is shown, as a terminal stays connected.
+function ensureView(key) {
+  let v = views.get(key);
+  if (v) return v;
+  const el = document.createElement("div");
+  el.className = "view";
+  const frame = document.createElement("iframe");
+  frame.title = tab(key)?.name || "page";
+  frame.setAttribute("allow", "clipboard-read; clipboard-write; fullscreen");
+  el.appendChild(frame);
+  $("stage").appendChild(el);
+  v = { key, el, frame, real: "", local: "", href: "", loading: true, ready: false, fresh: false, loads: 0 };
+  views.set(key, v);
+  openPage(key, tab(key)?.url);
+  return v;
+}
+function dropView(key) {
+  const v = views.get(key);
+  if (!v) return;
+  v.el.remove();
+  views.delete(key);
+}
+// openPage points a browser tab's frame at an address of its environment.
+async function openPage(key, url) {
+  const t = tab(key);
+  const v = views.get(key);
+  if (!t || !v || !url) return;
+  v.loading = true;
+  v.href = url;
+  render();
+  try {
+    const { url: local } = await request("POST", "/hub/browse", { env: t.env, url });
+    const real = new URL(url), proxied = new URL(local);
+    v.real = real.origin;
+    v.local = proxied.origin;
+    v.frame.src = local;
+  } catch (err) {
+    v.loading = false;
+    v.frame.srcdoc = `<body style="font:14px system-ui;padding:32px;color:#8A92A2">${esc(err.message)}</body>`;
+    render();
+  }
+}
+// pageAddress is the address a browser tab shows: where its page is now, as
+// the environment sees it.
+function pageAddress(t) {
+  const v = views.get(t.key);
+  return v?.href || t.url || "";
+}
+function pageCmd(key, cmd) {
+  const v = views.get(key);
+  if (!v) return;
+  if (cmd === "reload" && !v.ready) { openPage(key, v.href || tab(key)?.url); return; }
+  v.frame.contentWindow?.postMessage({ claudeMux: cmd }, v.local || "*");
+}
+// goTo opens what was typed in the address line; it becomes the tab's
+// address, which it opens next time.
+async function goTo(t, raw) {
+  if (!raw) return;
+  const url = /:\/\//.test(raw) ? raw : "http://" + raw;
+  try {
+    await api(t.env, "PUT", `/api/sessions/${t.id}`, { url });
+    openPage(t.key, url);
+  } catch (err) {
+    say(err.message);
+  }
+}
+// openExternal opens a browser tab's page in the default browser: its real
+// address for this machine, else the proxy's, which reaches the
+// environment while claude-mux runs.
+function openExternal(t) {
+  const v = views.get(t.key);
+  const href = pageAddress(t);
+  const out = env(t.env)?.kind === "local" || !v?.local ? href : href.replace(v.real, v.local);
+  openLink(out);
+}
+// The agents' messages: where the page is, and whether it is loading.
+window.addEventListener("message", (e) => {
+  if (!e.data || (e.data.claudeMux !== "page" && e.data.claudeMux !== "key")) return;
+  const v = [...views.values()].find((x) => x.frame.contentWindow === e.source);
+  if (!v) return;
+  if (e.data.claudeMux === "key") {
+    const d = e.data;
+    window.dispatchEvent(new KeyboardEvent("keydown", { code: d.code, key: d.key, metaKey: !!d.meta, ctrlKey: !!d.ctrl, altKey: !!d.alt, shiftKey: !!d.shift, cancelable: true }));
+    return;
+  }
+  const loading = e.data.state === "loading";
+  if (v.loading && !loading) {
+    v.loads++;
+    // A page that loaded again by itself while another tab was shown (a dev
+    // server reloaded it) changed while you looked elsewhere.
+    if (v.loads > 1 && selected !== v.key) v.fresh = true;
+  }
+  v.loading = loading;
+  v.ready = true;
+  const href = String(e.data.href || "");
+  if (v.local && href.startsWith(v.local)) v.href = v.real + href.slice(v.local.length);
+  else if (href.startsWith("http")) v.href = href;
+  render();
+});
+
 function fitSelected() {
   terms.get(selected)?.fit.fit();
 }
@@ -763,10 +904,17 @@ function select(key) {
   for (const g of pathOf(t.env, t.parent || "")) setCollapsed("g:" + t.env + "/" + g.id, false);
   setCollapsed("env:" + t.env, false);
   for (const [k, x] of terms) x.el.classList.toggle("shown", k === key);
+  for (const [k, v] of views) v.el.classList.toggle("shown", k === key);
   $("placeholder").style.display = "none";
-  const term = ensureTerm(key);
-  term.el.classList.add("shown");
-  requestAnimationFrame(() => { claimSize(); term.term.focus(); });
+  if (t.kind === "browser") {
+    const v = ensureView(key);
+    v.el.classList.add("shown");
+    v.fresh = false;
+  } else {
+    const term = ensureTerm(key);
+    term.el.classList.add("shown");
+    requestAnimationFrame(() => { claimSize(); term.term.focus(); });
+  }
   markSeen(key);
   render();
 }
@@ -802,7 +950,7 @@ function notifyTransitions() {
       if (term && term.ws?.readyState !== WebSocket.OPEN) { term.retry = 0; connect(term); }
     }
     if (t.status === "exited" && term) exitedLine(term);
-    if (t.kind === "terminal") continue; // a terminal never notifies
+    if (!claudeLike(t)) continue; // a terminal or a page never notifies
     const wanted = { "needs-you": page.notifyNeeds, ready: page.notifyReady }[t.status];
     if (!wanted) continue;
     // Every window sees the change; the first to get here tells.
@@ -822,6 +970,7 @@ function notifyTransitions() {
 function refresh() {
   tabs = envs.flatMap((e) => sessionsOf(e.name).map((s) => ({ ...s, env: e.name, key: e.name + "/" + s.id })));
   for (const key of [...terms.keys()]) if (!tab(key)) dropTerm(key);
+  for (const key of [...views.keys()]) if (!tab(key)) dropView(key);
   if (selected && !tab(selected)) {
     selected = null;
     $("placeholder").style.display = "";
@@ -893,14 +1042,29 @@ function splitArgs(args, kind) {
 const dlgFlags = () => FLAGS_BY_KIND[dlg.kind].filter((f) => dlg.checked.has(f) && !typed(f));
 const dlgArgs = () => [...dlgFlags(), ...words($("tArgs").value)].join(" ");
 
+// urlHost is an address's host, for a browser tab's name.
+function urlHost(raw) {
+  try { return new URL(/:\/\//.test(raw) ? raw : "http://" + raw).host; } catch { return ""; }
+}
+// whereLocalhost says whose localhost a browser tab's page sees.
+function whereLocalhost(name) {
+  const e = env(name);
+  return e?.kind === "local" ? `Opened from ${e.name}, so localhost is ${kindLabel(e)}.` : `Opened from ${name}, so localhost is its localhost.`;
+}
+
 function renderDlg() {
-  const agent = dlg.kind !== "terminal";
+  const claude = dlg.kind === "claude", browser = dlg.kind === "browser";
   $("tKinds").hidden = dlg.mode !== "new";
   $("tKinds").innerHTML = TAB_KINDS.map((k) => `<button type="button" role="radio" data-kind="${k}" aria-checked="${dlg.kind === k}">${glyph(k)}${TAB_KIND_TEXT[k]}</button>`).join("");
-  for (const id of ["tStartupFold", "tArgsFold"]) $(id).hidden = !agent;
+  for (const id of ["tStartupFold", "tArgsFold"]) $(id).hidden = !claude;
+  $("tCwdField").hidden = browser;
+  $("tUrlField").hidden = !browser;
+  $("tShellField").hidden = dlg.kind !== "terminal" || dlg.mode !== "edit";
+  $("tUrlHint").textContent = whereLocalhost(dlg.env);
   if (dlg.mode === "new") {
     $("tTitle").textContent = newLabel(dlg.kind);
-    $("tFootNote").textContent = agent ? `Same options as your last ${TAB_KIND_TEXT[dlg.kind]} tab` : "Opens your default shell";
+    $("tFootNote").textContent = claude ? "Same options as your last Claude tab" : browser ? "" : "Opens your default shell";
+    $("tOk").textContent = browser ? "Open" : "Start";
   }
   $("tChecks").innerHTML = FLAGS_BY_KIND[dlg.kind].filter((f) => !typed(f))
     .map((f) => `<label><input type="checkbox" data-flag="${esc(f)}" ${dlg.checked.has(f) ? "checked" : ""}>${esc(f)}</label>`).join("");
@@ -911,20 +1075,27 @@ function renderDlg() {
   $("tStartupSw").setAttribute("aria-checked", dlg.startup);
   $("tStartupBtn").setAttribute("aria-expanded", dlg.startup);
   $("tStartup").hidden = !dlg.startup;
-  $("tName").placeholder = base($("tCwd").value) || "named after the folder";
+  $("tName").placeholder = browser ? urlHost($("tUrl").value) || "named after the address" : base($("tCwd").value) || "named after the folder";
   $("tPick").hidden = env(dlg.env)?.kind !== "local";
   if (dlg.mode !== "edit") return;
   // A new directory or new arguments restart claude; the startup message
   // is read at each start, so changing it waits for the next one.
   const t = tab(dlg.key);
   const o = dlg.orig;
-  const dirty = $("tCwd").value.trim() !== o.cwd || dlgArgs() !== o.args;
+  if (browser) {
+    dlg.restart = false;
+    $("tNotice").hidden = true;
+    $("tOk").textContent = $("tUrl").value.trim() !== o.url ? "Save and open" : "Save";
+    return;
+  }
+  const dirty = $("tCwd").value.trim() !== o.cwd || dlgArgs() !== o.args || $("tShell").value.trim() !== o.shell;
   dlg.restart = dirty && t && !dead(t);
   $("tNotice").hidden = !dlg.restart;
-  $("tNoticeText").textContent = `Saving restarts ${dlg.kind === "terminal" ? "the shell" : "claude"} in this tab.${dlg.kind === "terminal" ? "" : " The conversation continues where it was."}`;
+  $("tNoticeText").textContent = claude ? "Saving restarts claude in this tab. The conversation continues where it was."
+    : "Saving restarts the shell in this tab. What runs there now is stopped.";
   $("tOk").textContent = dlg.restart ? "Save and restart" : "Save";
 }
-for (const id of ["tArgs", "tCwd", "tStartup"]) $(id).addEventListener("input", renderDlg);
+for (const id of ["tArgs", "tCwd", "tStartup", "tShell", "tUrl"]) $(id).addEventListener("input", renderDlg);
 $("tChecks").addEventListener("change", (e) => {
   const f = e.target.dataset.flag;
   if (!f) return;
@@ -1000,7 +1171,7 @@ function openNew(at = {}, kind = page.lastKind || "claude") {
     if (at.env || !e) { say(at.env ? `${at.env} can't start a tab: ${envWord(env(at.env)) || "it isn't connected yet"}.` : "No environment can start a tab yet."); return; }
     where = { env: e.name, parent: "", after: "" };
   }
-  if (kind !== "terminal" && backendOf(where.env) && !hasAgent(where.env, kind)) {
+  if (kind === "claude" && backendOf(where.env) && !hasAgent(where.env, kind)) {
     openMissing(where.env, kind, () => openNew(where, kind));
     return;
   }
@@ -1009,9 +1180,10 @@ function openNew(at = {}, kind = page.lastKind || "claude") {
   $("tMeta").textContent = "in " + placeOf(where.env, dlg.parent);
   $("tName").value = "";
   $("tCwd").value = page.lastCwd[where.env] || home(backendOf(where.env)?.defaultCwd || "");
+  $("tUrl").value = "";
+  $("tShell").value = "";
   $("tClose").hidden = true;
   $("tNotice").hidden = true;
-  $("tOk").textContent = "Start";
   showDlg();
   $("tName").focus();
 }
@@ -1037,30 +1209,43 @@ function openTabSettings(key) {
   const startup = t.resume === "custom";
   dlg = { mode: "edit", kind: t.kind, key, env: t.env, startup, checked, argsOpen: true };
   $("tTitle").textContent = "Tab settings";
-  $("tMeta").textContent = [crumbOf(t), t.agentSessionId && "session " + t.agentSessionId.slice(0, 8)].filter(Boolean).join(" · ");
   $("tName").value = t.name;
   $("tCwd").value = home(t.cwd);
   $("tStartup").value = t.resumeMessage || "";
   $("tArgs").value = rest;
-  dlg.orig = { cwd: home(t.cwd), startup, message: (t.resumeMessage || "").trim(), args: dlgArgs() };
+  $("tShell").value = t.shell || "";
+  $("tUrl").value = t.url || "";
+  dlg.orig = { cwd: home(t.cwd), startup, message: (t.resumeMessage || "").trim(), args: dlgArgs(), shell: t.shell || "", url: t.url || "" };
+  $("tMeta").textContent = [crumbOf(t), TAB_KIND_TEXT[t.kind].toLowerCase(), t.agentSessionId && "session " + t.agentSessionId.slice(0, 8)].filter(Boolean).join(" · ");
   $("tClose").hidden = false;
   $("tFootNote").textContent = "";
   showDlg();
-  $("tCwd").focus();
+  (t.kind === "browser" ? $("tUrl") : $("tCwd")).focus();
 }
 
 $("tabForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const message = $("tStartup").value.trim();
   if (dlg.startup && !message) { $("tErr").textContent = "Write the startup message, or turn it off."; return; }
-  const body = { cwd: $("tCwd").value.trim(), args: dlgArgs(), resume: dlg.startup ? "custom" : "off", resumeMessage: $("tStartup").value };
+  const browser = dlg.kind === "browser";
+  if (browser && !$("tUrl").value.trim()) { $("tErr").textContent = "Type the address to open."; return; }
+  const body = browser ? { url: $("tUrl").value.trim() }
+    : { cwd: $("tCwd").value.trim(), args: dlgArgs(), resume: dlg.startup ? "custom" : "off", resumeMessage: $("tStartup").value, shell: $("tShell").value.trim() };
   try {
     if (dlg.mode === "edit") {
       const t = tab(dlg.key);
       const o = dlg.orig;
       const newName = $("tName").value.trim();
       if (newName && newName !== t.name) await renameTab(t, newName);
-      if (body.cwd !== o.cwd || dlg.startup !== o.startup || message !== o.message || body.args !== o.args) {
+      if (browser) {
+        if (body.url !== o.url) {
+          await api(t.env, "PUT", `/api/sessions/${t.id}`, body);
+          openPage(t.key, body.url);
+        }
+        $("tabDlg").close();
+        return;
+      }
+      if (body.cwd !== o.cwd || dlg.startup !== o.startup || message !== o.message || body.args !== o.args || body.shell !== o.shell) {
         if (dlg.restart && t.status === "working" && !(await sure(`Restart ${t.name}?`, "It is working: the turn in progress is cut off. Its conversation continues.", "Save and restart"))) return;
         await api(t.env, "PUT", `/api/sessions/${t.id}`, body);
         if (dlg.restart) await api(t.env, "POST", `/api/sessions/${t.id}/restart`);
@@ -1071,8 +1256,8 @@ $("tabForm").addEventListener("submit", async (e) => {
     const name = dlg.env;
     const s = await api(name, "POST", "/api/sessions", { ...body, kind: dlg.kind, name: $("tName").value.trim(), parent: dlg.parent, after: dlg.after });
     const lastTabs = { ...page.lastTabs };
-    if (dlg.kind !== "terminal") lastTabs[dlg.kind] = { startup: dlg.startup, message: $("tStartup").value, args: $("tArgs").value.trim(), flags: FLAGS_BY_KIND[dlg.kind].filter((f) => dlg.checked.has(f)) };
-    setPage({ lastTabs, lastKind: dlg.kind, lastCwd: { ...page.lastCwd, [name]: body.cwd } });
+    if (dlg.kind === "claude") lastTabs.claude = { startup: dlg.startup, message: $("tStartup").value, args: $("tArgs").value.trim(), flags: FLAGS_BY_KIND.claude.filter((f) => dlg.checked.has(f)) };
+    setPage({ lastTabs, lastKind: dlg.kind, ...(browser ? {} : { lastCwd: { ...page.lastCwd, [name]: body.cwd } }) });
     $("tabDlg").close();
     added(name, s);
   } catch (err) {
@@ -1094,7 +1279,7 @@ function added(name, s) {
 async function duplicate(t) {
   const s = await api(t.env, "POST", "/api/sessions", {
     kind: t.kind, name: t.name + " copy", parent: t.parent || "", after: t.id, cwd: t.cwd,
-    args: (t.args || []).join(" "), resume: t.resume || "off", resumeMessage: t.resumeMessage || "",
+    args: (t.args || []).join(" "), resume: t.resume || "off", resumeMessage: t.resumeMessage || "", shell: t.shell || "", url: t.url || "",
   });
   added(t.env, s);
 }
@@ -1286,12 +1471,25 @@ async function applyUpdate() {
 }
 $("updatebar").addEventListener("click", (e) => { if (e.target.closest("[data-up=apply]")) applyUpdate(); });
 
+// goBack restarts claude-mux on an earlier version it kept.
+async function goBack(version) {
+  let result = { error: "the connection to the hub broke" };
+  try {
+    await streamLines("/hub/update/back", (msg) => { if (!msg.step) result = msg; }, { version });
+  } catch (err) {
+    result = { error: err.message };
+  }
+  if (result.error) say(`Going back failed: ${result.error}`);
+}
+
 // ---------- settings ----------
 // A modal of short sections, one row per setting. Environments are managed
 // in the tree; new tabs repeat the last one.
 let checking = false; // Check now is waiting for its answer
 
-function openSettings() {
+function openSettings(which = "general") {
+  settingsTab = which;
+  goingBack = null;
   renderSettings();
   $("setDlg").showModal();
 }
@@ -1303,19 +1501,23 @@ const pageSw = (key, label) => swRow(label, page[key], `data-page="${key}"`);
 const segOf = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button type="button" data-page-set="${key}" data-v="${v}" aria-pressed="${page[key] === v}">${l}</button>`).join("")}</div>`;
 const sRow = (label, control) => `<div class="srow"><span>${label}</span>${control}</div>`;
 
+let settingsTab = "general";
+let goingBack = null; // the version Go back… asks about
+$("sTabs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-stab]");
+  if (!b) return;
+  settingsTab = b.dataset.stab;
+  goingBack = null;
+  renderSettings();
+});
 function renderSettings() {
-  const u = update || {};
+  for (const b of $("sTabs").querySelectorAll("[data-stab]")) b.setAttribute("aria-selected", b.dataset.stab === settingsTab);
+  $("sUpDot").hidden = !update?.latest;
+  $("sState").textContent = home(hubStateDir);
+  if (settingsTab === "updates") { renderUpdates(); return; }
   const s = hubSettings || {};
   const startup = s.startupMessage || { enabled: false, message: "" };
-  const days = s.everyDays || 1;
-  let checked = checking ? "checking…" : u.lastCheck ? `checked ${dayAndTime(u.lastCheck)}` : "not checked yet";
-  if (u.dev) checked = "a development build, which doesn't update";
-  else if (u.error && !checking) checked += ` · <span title="${esc(u.error)}">the last check failed</span>`;
   const notifyAsk = !window.cmuxNotify && typeof Notification !== "undefined" && Notification.permission === "default";
-  // The version line reads as a sentence: "0.9.2 · checked today, 14:20 · Check now".
-  const checkNow = u.updating || checking ? "" : `<span class="quiet">·</span><button type="button" class="link" id="sNow">Check now</button>`;
-  const latest = u.updating ? `<span class="quiet">Updating: ${esc(u.step || "starting")}…</span>`
-    : u.latest ? `<button type="button" class="btn small primary" id="sApply" title="Restarts claude-mux; every tab resumes">Update to ${esc(u.latest)}</button>` : "";
   $("sBody").innerHTML = `
     <div class="ssec">Appearance</div>
     ${sRow("Theme", segOf("theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]]))}
@@ -1325,21 +1527,49 @@ function renderSettings() {
     ${sRow("Tab rows", segOf("tabRows", [["two", "Detailed"], ["one", "Compact"]]))}
     <div class="ssec">Tabs</div>
     ${pageSw("confirmClose", "Ask before closing a tab")}
-    ${swRow("Startup message for every agent tab", startup.enabled, `id="sStartup"`)}
-    <textarea id="sStartupText" class="stext" rows="2" aria-label="Startup message for every agent tab"
+    ${swRow("Startup message for every Claude tab", startup.enabled, `id="sStartup"`)}
+    <textarea id="sStartupText" class="stext" rows="2" aria-label="Startup message for every Claude tab"
       placeholder="Sent first, before a tab's own, whenever claude starts again in any tab" ${startup.enabled ? "" : "hidden"}>${esc(startup.message || "")}</textarea>
     <div class="ssec">Notifications</div>
     ${pageSw("notifyNeeds", "When a tab needs me")}
     ${pageSw("notifyReady", "When a tab finishes")}
     ${pageSw("notifyAway", "Only while I am in another window")}
     ${notifyAsk ? sRow(`<span class="quiet">This browser asks first</span>`, `<button type="button" class="btn small" id="sAllow">Allow</button>`) : ""}
-    <div class="ssec">Updates</div>
-    <div class="srow every ${s.checkUpdates ? "" : "off"}"><span>Check every</span>
-      <input id="sDays" class="num" type="number" min="1" max="365" value="${days}" aria-label="Days between checks" ${s.checkUpdates ? "" : "disabled"}>
-      <span>${days === 1 ? "day" : "days"}</span><span class="fill"></span>
-      <button type="button" class="switchbtn" role="switch" aria-checked="${!!s.checkUpdates}" aria-label="Check automatically" id="sCheck"><span class="switch"></span></button></div>
-    <div class="srow ver"><span>${esc(hubVersion)}</span><span class="quiet">· ${checked}</span>${u.dev ? "" : checkNow}<span class="fill"></span>${latest}</div>`;
-  $("sState").textContent = home(hubStateDir);
+`;
+}
+
+// Settings › Updates, one thing per row: the version card, automatic
+// checks, how often, and going back to an earlier version.
+function renderUpdates() {
+  const u = update || {};
+  const s = hubSettings || {};
+  const days = s.everyDays || 1;
+  let checked = checking ? "Checking…" : u.lastCheck ? `Checked ${dayAndTime(u.lastCheck)}` : "Not checked yet";
+  if (u.dev) checked = "A development build, which doesn't update.";
+  else if (u.error && !checking) checked += ` · <span title="${esc(u.error)}">the last check failed</span>`;
+  const now = u.dev || u.updating || checking ? "" : ` · <button type="button" class="link" id="sNow">Check now</button>`;
+  const title = u.updating ? `Updating: ${esc(u.step || "starting")}…` : u.latest ? `${esc(u.latest)} is ready to install` : u.dev ? "" : "You're up to date";
+  const notes = u.latest && u.notes?.length ? `<div class="notes">${u.notes.map((n) => `<span>${esc(n)}</span>`).join("")}${u.notesUrl ? `<button type="button" class="link" id="sNotes">All changes</button>` : ""}</div>` : "";
+  const kept = u.kept || [];
+  const pick = goingBack || kept[0]?.version || "";
+  const installed = (k) => k.installed ? ` — installed ${new Date(k.installed).toLocaleDateString([], { day: "numeric", month: "short" })}` : "";
+  const back = kept.length ? `<div class="goback">
+      <div><div>Go back to an earlier version</div><div class="quiet">If something broke after an update. The last two versions are kept.</div></div>
+      <div class="row"><select id="sBackTo" aria-label="Version to go back to" ${goingBack ? "disabled" : ""}>${kept.map((k) => `<option value="${esc(k.version)}" ${k.version === pick ? "selected" : ""}>${esc(k.version)}${installed(k)}</option>`).join("")}</select>
+        <button type="button" class="btn small" id="sBack" ${goingBack || u.updating ? "disabled" : ""}>Go back…</button></div>
+      ${goingBack ? `<div class="ask" role="alertdialog"><span>claude-mux restarts on ${esc(goingBack)}. Your tabs, groups and Claude sessions stay as they are. Automatic updates pause until you turn them back on, so ${esc(u.current || hubVersion)} isn't installed again behind your back.</span>
+        <div class="row"><button type="button" class="btn small" id="sBackNo">Cancel</button><button type="button" class="btn small amber" id="sBackYes">Go back to ${esc(goingBack)}</button></div></div>` : ""}
+    </div>` : "";
+  $("sBody").innerHTML = `
+    <div class="upcard">
+      <div class="uphead"><div><div class="upname">claude-mux ${esc(hubVersion)}</div><div class="quiet">${title}</div></div><span class="fill"></span>
+        ${u.latest && !u.updating ? `<button type="button" class="btn small primary" id="sApply" title="Restarts claude-mux; every tab resumes">Update to ${esc(u.latest)}</button>` : ""}</div>
+      ${notes}
+      <div class="checked">${checked}${now}</div>
+    </div>
+    ${swRow("Check for updates automatically", !!s.checkUpdates, `id="sCheck"`)}
+    ${sRow("How often", `<div class="seg ${s.checkUpdates ? "" : "off"}" role="radiogroup" aria-label="How often">${[[1, "Daily"], [7, "Weekly"]].map(([d, l]) => `<button type="button" role="radio" data-days="${d}" aria-checked="${(days >= 7 ? 7 : 1) === d}" ${s.checkUpdates ? "" : "disabled"}>${l}</button>`).join("")}</div>`)}
+    ${back}`;
 }
 
 $("sBody").addEventListener("click", async (e) => {
@@ -1367,7 +1597,13 @@ $("sBody").addEventListener("click", async (e) => {
     setTimeout(renderSettings, 150); // the hub's message with the result comes first
     return;
   }
-  if (t.closest("#sApply")) { $("setDlg").close(); applyUpdate(); }
+  if (t.closest("#sApply")) { $("setDlg").close(); applyUpdate(); return; }
+  const days = t.closest("[data-days]");
+  if (days) { saveSettings({ everyDays: Number(days.dataset.days) }); renderSettings(); return; }
+  if (t.closest("#sNotes")) { openLink(update.notesUrl); return; }
+  if (t.closest("#sBack")) { goingBack = $("sBackTo").value; renderSettings(); return; }
+  if (t.closest("#sBackNo")) { goingBack = null; renderSettings(); return; }
+  if (t.closest("#sBackYes")) { const v = goingBack; goingBack = null; $("setDlg").close(); goBack(v); }
 });
 $("sLog").onclick = () => request("POST", "/hub/open-log").catch((err) => say(err.message));
 // The global startup message saves as it is typed (saveSettings waits for a pause).
@@ -1377,10 +1613,6 @@ $("sBody").addEventListener("input", (e) => {
 $("sBody").addEventListener("change", (e) => {
   const t = e.target;
   if (t.id === "sTerm") setPage({ termTheme: t.value });
-  if (t.id === "sDays") {
-    const days = Number(t.value);
-    if (days >= 1 && days <= 365) { saveSettings({ everyDays: days }); renderSettings(); }
-  }
 });
 
 // ---------- jump and move to ----------
@@ -1414,12 +1646,13 @@ function statusWord(t) {
   if (t.status === "needs-you") return ["Needs you", "var(--needs)"];
   if (seenNot(t)) return ["Done, unseen", "var(--ready)"];
   if (dead(t)) return ["Exited", "var(--muted)"];
-  if (t.status === "working") return [t.kind === "terminal" ? "Running" : "Working", "var(--working)"];
-  if (t.status === "idle" || t.kind === "terminal") return ["Idle", "var(--muted)"];
+  if (t.kind === "browser") return views.get(t.key)?.loading ? ["Loading", "var(--working)"] : ["Loaded", "var(--muted)"];
+  if (t.status === "working") return [claudeLike(t) ? "Working" : "Running", "var(--working)"];
+  if (t.status === "idle" || !claudeLike(t)) return ["Idle", "var(--muted)"];
   if (t.status === "ready") return ["Ready", "var(--ready)"];
   return [STATUS_TEXT[t.status] || t.status, "var(--working)"];
 }
-const ACTIONS = [["new-claude", "New Claude", "⌥N"], ["new-terminal", "New terminal", ""], ["new-group", "New group", "⇧⌥N"], ["new-window", "New window", MOD + "N"], ["tab-settings", "Tab settings", MOD + "I"], ["settings", "Settings", MOD + ","]];
+const ACTIONS = [["new-claude", "New Claude", NEW_KEYS.claude], ["new-terminal", "New terminal", NEW_KEYS.terminal], ["new-browser", "New browser tab", NEW_KEYS.browser], ["new-group", "New group", GROUP_KEY], ["new-window", "New window", MOD + "N"], ["tab-settings", "Tab settings", MOD + "I"], ["settings", "Settings", MOD + ","]];
 function renderPalette() {
   if (!$("palette").classList.contains("open")) return;
   const raw = $("pIn").value;
@@ -1441,9 +1674,9 @@ function renderPalette() {
   } else {
     const actionsOnly = raw.startsWith(">");
     let q = actionsOnly ? raw.slice(1).trim() : raw.trim();
-    // "claude" or "term" first keeps that kind.
+    // "claude", "term" or "web" first keeps that kind.
     const first = q.split(/\s+/)[0].toLowerCase();
-    const only = { claude: "claude", term: "terminal", terminal: "terminal" }[first];
+    const only = { claude: "claude", term: "terminal", terminal: "terminal", web: "browser", browser: "browser" }[first];
     if (only) q = q.slice(first.length).trim();
     const vis = visual();
     const found = actionsOnly ? [] : vis.filter((t) => (!only || t.kind === only) && fuzzy(`${t.name} ${crumbOf(t)} ${t.branch || ""}`, q))
@@ -1456,7 +1689,7 @@ function renderPalette() {
       const n = vis.indexOf(t);
       const [word, colour] = statusWord(t);
       html += item(`${glyph(t.kind, t)}<span class="name">${esc(t.name)}</span><span class="where">${esc(crumbOf(t))}</span>
-        <span class="st" style="color:${colour}">${word}</span><kbd>${n < 9 ? "⌥" + (n + 1) : ""}</kbd>`);
+        <span class="st" style="color:${colour}">${word}</span><kbd>${n < 8 ? MOD + (n + 1) : n === vis.length - 1 ? MOD + "9" : ""}</kbd>`);
     }
     if (actions.length) html += `<div class="sec">Actions</div>`;
     for (const [, l, k] of actions) html += item(`<span class="pad"></span><span class="label">${esc(l)}</span><kbd>${k}</kbd>`);
@@ -1515,7 +1748,21 @@ $("newTab").onclick = () => {
   openMenu({ x: r.left, y: r.bottom + 4 }, { kind: "plus" });
 };
 $("settings").onclick = () => openSettings();
-$("head").addEventListener("click", (e) => { if (e.target.closest("#tabMore")) openTabSettings(selected); });
+$("head").addEventListener("click", (e) => {
+  if (e.target.closest("#tabMore")) { openTabSettings(selected); return; }
+  const t = tab(selected);
+  if (t?.kind !== "browser") return;
+  if (e.target.closest("#pBack")) pageCmd(t.key, "back");
+  else if (e.target.closest("#pFwd")) pageCmd(t.key, "forward");
+  else if (e.target.closest("#pReload")) pageCmd(t.key, views.get(t.key)?.loading ? "stop" : "reload");
+  else if (e.target.closest("#pOut")) openExternal(t);
+});
+$("head").addEventListener("keydown", (e) => {
+  if (e.target.id !== "pAddr") return;
+  const t = tab(selected);
+  if (e.key === "Enter" && t) { e.preventDefault(); goTo(t, e.target.value.trim()); e.target.blur(); }
+  if (e.key === "Escape") { e.target.value = pageAddress(t); e.target.blur(); }
+});
 
 $("list").addEventListener("click", (e) => {
   if (e.target.closest(".rename")) return;
@@ -1774,25 +2021,28 @@ $("list").addEventListener("keydown", (e) => {
 // key or a visible place.
 const targetOf = (row) => ({ kind: row.dataset.kind, key: row.dataset.key, env: row.dataset.env, id: row.dataset.node, fid: row.dataset.fid, row });
 function menuItems(target) {
-  if (target.kind === "plus") return TAB_KINDS.map((k) => ["new-" + k, newLabel(k), k === page.lastKind ? "⌥N" : "", "", k]);
+  if (target.kind === "plus") return [...TAB_KINDS.map((k) => ["new-" + k, newLabel(k), NEW_KEYS[k], "", k]), null, ["new-group", "New group", GROUP_KEY]];
   // New Claude, New terminal, with their glyphs.
-  const kinds = (can) => TAB_KINDS.map((k) => can && ["new-" + k, newLabel(k), k === page.lastKind ? "⌥N" : "", "", k]);
+  const kinds = (can) => TAB_KINDS.map((k) => can && ["new-" + k, newLabel(k), NEW_KEYS[k], "", k]);
   if (target.kind === "env") {
     const e = env(target.env);
-    return [...kinds(e?.state === "connected"), null, backendOf(target.env) && ["new-group", "New group", "⇧⌥N"], null,
+    return [...kinds(e?.state === "connected"), null, backendOf(target.env) && ["new-group", "New group", GROUP_KEY], null,
       ["env-reconnect", "Reconnect"], ["env-settings", "Environment settings…"],
       e?.kind !== "local" && null, e?.kind !== "local" && ["env-remove", "Remove environment", "", "danger"]].filter((x) => x !== false && x !== undefined);
   }
   if (target.kind === "group") {
     const shut = collapsed.has(target.fid);
-    return [...kinds(env(target.env)?.state === "connected"), null, ["new-group", "New group", "⇧⌥N"], null,
+    return [...kinds(env(target.env)?.state === "connected"), null, ["new-group", "New group", GROUP_KEY], null,
       ["rename", "Rename", "F2"], ["fold", shut ? "Expand" : "Collapse", shut ? "→" : "←"], null,
       ["delete-group", "Delete group", "⌫", "danger"]].filter((x) => x !== false);
   }
   const t = tab(target.key);
   if (!t) return [];
-  return [["tab-settings", "Tab settings…", MOD + "I"], ["rename", "Rename", "F2"], ["duplicate", "Duplicate", ""], ["move", "Move to…", ""], null,
-    dead(t) ? ["start", "Resume", "↵"] : ["restart", "Restart", ""], ["close", "Close tab", MOD + "W", "danger"]];
+  const head = [["tab-settings", "Tab settings…", MOD + "I"], ["rename", "Rename", "F2"], ["duplicate", "Duplicate", ""], ["move", "Move to…", ""], null];
+  const close = ["close", "Close tab", MOD + "W", "danger"];
+  if (t.kind === "browser") return [...head, ["reload", "Reload", MOD + "R"], ["copy-address", "Copy address", SHIFT_MOD + "C"], ["open-external", "Open in default browser", ""], null, close];
+  if (dead(t)) return [...head, ["start", t.kind === "terminal" ? "Start the shell" : "Resume", "↵"], close];
+  return [...head, ["restart", t.kind === "terminal" ? "Restart shell" : "Restart", ""], close];
 }
 
 let menuFrom = null; // the element that had focus, for Esc
@@ -1861,6 +2111,12 @@ async function act(what, target) {
       terms.get(t.key)?.term.focus();
     } else if (what === "restart") {
       if (t.status !== "working" || await sure(`Restart ${t.name}?`, "It is working: the turn in progress is cut off. Its conversation continues.", "Restart")) await api(name, "POST", `/api/sessions/${t.id}/restart`);
+    } else if (what === "reload") {
+      pageCmd(t.key, "reload");
+    } else if (what === "copy-address") {
+      copyText(pageAddress(t));
+    } else if (what === "open-external") {
+      openExternal(t);
     } else if (what === "tab-settings") {
       openTabSettings(t.key);
     } else if (what === "duplicate") {
@@ -1962,6 +2218,15 @@ window.addEventListener("keydown", (e) => {
     if (!dialog) step(e.shiftKey ? -1 : 1);
     return;
   }
+  // A browser tab's keys: reload, back, forward, copy the address.
+  const bt = tab(selected)?.kind === "browser" && !dialog ? tab(selected) : null;
+  if (bt && mod && !e.altKey && !e.shiftKey && e.code === "KeyR") { e.preventDefault(); e.stopPropagation(); pageCmd(bt.key, "reload"); return; }
+  if (bt && mod && !e.altKey && !e.shiftKey && (e.code === "BracketLeft" || e.code === "BracketRight")) {
+    e.preventDefault(); e.stopPropagation();
+    pageCmd(bt.key, e.code === "BracketLeft" ? "back" : "forward");
+    return;
+  }
+  if (bt && mod && e.shiftKey && !e.altKey && e.code === "KeyC") { e.preventDefault(); e.stopPropagation(); copyText(pageAddress(bt)); return; }
   if (mod && !e.altKey && !e.shiftKey && e.code === "KeyI") {
     e.preventDefault(); e.stopPropagation();
     if (selected && !dialog) openTabSettings(selected);
@@ -1997,33 +2262,48 @@ function shift(name, id, dir) {
   if (other) place(name, id, { parent: node.parent || "", before: dir < 0 ? other : "", after: dir > 0 ? other : "" });
 }
 
-// The sidebar's right edge drags to resize it; the width is kept per browser.
+// The sidebar's right edge drags to resize it, 200–480 px, showing the
+// width meanwhile; double-click resets it, ←/→ move it from the keyboard.
+// The width is kept per browser. Content never widens it.
+const SIDE_DEFAULT = 260, SIDE_MIN = 200, SIDE_MAX = 480;
 function setSide(px) {
-  const w = Math.min(600, Math.max(180, Math.round(px)));
+  const w = Math.min(SIDE_MAX, Math.max(SIDE_MIN, Math.round(px)));
   document.body.style.setProperty("--side", w + "px");
+  $("grip").setAttribute("aria-valuenow", w);
+  $("gripW").textContent = w + " px";
   return w;
 }
+function keepSide(w) { store.set("mux.side", String(w)); fitSelected(); }
 {
-  const saved = Number(store.get("mux.side"));
-  if (saved) setSide(saved);
+  setSide(Number(store.get("mux.side")) || SIDE_DEFAULT);
   const grip = $("grip");
   grip.addEventListener("pointerdown", (e) => {
+    if (e.target !== grip) return;
     e.preventDefault();
     grip.setPointerCapture(e.pointerId);
     grip.classList.add("dragging");
+    $("gripW").hidden = false;
     document.body.classList.add("resizing");
   });
   grip.addEventListener("pointermove", (e) => {
     if (grip.hasPointerCapture(e.pointerId)) setSide(e.clientX);
   });
   grip.addEventListener("pointerup", (e) => {
+    if (!grip.hasPointerCapture(e.pointerId)) return;
     grip.releasePointerCapture(e.pointerId);
     grip.classList.remove("dragging");
+    $("gripW").hidden = true;
     document.body.classList.remove("resizing");
-    store.set("mux.side", String(setSide(e.clientX)));
-    fitSelected();
+    keepSide(setSide(e.clientX));
   });
-  grip.addEventListener("dblclick", () => { setSide(248); store.set("mux.side", "248"); fitSelected(); });
+  grip.addEventListener("dblclick", () => keepSide(setSide(SIDE_DEFAULT)));
+  grip.addEventListener("keydown", (e) => {
+    const w = Number(grip.getAttribute("aria-valuenow"));
+    const to = { ArrowLeft: w - 10, ArrowRight: w + 10, Home: SIDE_MIN, End: SIDE_MAX }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    keepSide(setSide(to));
+  });
 }
 
 window.addEventListener("resize", fitSelected);

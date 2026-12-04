@@ -7,14 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // newTerminal starts a terminal tab running sh, with cwd reads unthrottled.
 func newTerminal(t *testing.T) (*Manager, *Session) {
 	t.Helper()
 	shellOverride = "/bin/sh"
-	cwdEvery = 0
-	t.Cleanup(func() { shellOverride, cwdEvery = "", defaultCwdEvery })
+	cwdEvery, shellStartup = 0, 0
+	t.Cleanup(func() { shellOverride, cwdEvery, shellStartup = "", defaultCwdEvery, 3*time.Second })
 	m := newTestManager(t)
 	s, err := m.Create(KindTerminal, "sh", "", "", Options{})
 	if err != nil {

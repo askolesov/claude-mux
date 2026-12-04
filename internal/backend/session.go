@@ -18,6 +18,10 @@ const (
 	StatusStopped  Status = "stopped"   // loaded from backend.json and not started yet (no claude here); resumable
 )
 
+// shellStartup is how long a new shell's own start may run commands (its
+// profile's) without them counting as finished commands.
+var shellStartup = 3 * time.Second
+
 // scrollbackLimit caps the output kept for replay when a terminal connects.
 const scrollbackLimit = 1 << 20
 
@@ -51,6 +55,7 @@ type Session struct {
 	proc        *ptyProc // nil while claude isn't running
 	scrollback  []byte
 	lastOutput  time.Time
+	startedAt   time.Time // when its process started
 	cwdAt       time.Time // when a terminal's folder was last read (followCwd)
 	pendingName string    // a Claude tab's new name, until claude reports it (rename.go)
 	renamedAt   time.Time // when its /rename was typed; zero while it waits
@@ -118,8 +123,10 @@ func (s *Session) setStatus(st Status) bool {
 	was := s.status
 	s.status = st
 	s.statusSince = time.Now()
-	// A terminal whose command finished changed while you looked elsewhere.
-	if st == StatusReady || st == StatusNeedsYou || st == StatusExited || (st == StatusIdle && was == StatusWorking) {
+	// A terminal whose command finished changed while you looked elsewhere;
+	// its shell's own start (the profile's commands) doesn't count.
+	finished := st == StatusIdle && was == StatusWorking && time.Since(s.startedAt) > shellStartup
+	if st == StatusReady || st == StatusNeedsYou || st == StatusExited || finished {
 		s.unseen = true
 	}
 	return true
@@ -146,6 +153,7 @@ func (s *Session) start(claude string, claudeArgs []string, env []string, onExit
 	}
 	s.mu.Lock()
 	s.proc = proc
+	s.startedAt = time.Now()
 	s.scrollback = nil
 	s.started = false
 	s.mu.Unlock()

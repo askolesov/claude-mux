@@ -33,6 +33,21 @@
     if (title) new MutationObserver(() => tell(document.readyState === "complete" ? "loaded" : "loading")).observe(title, { childList: true, characterData: true, subtree: true });
     tell(document.readyState === "complete" ? "loaded" : "loading");
   });
+  // claude-mux's keys work while the page has the focus too: the window
+  // doesn't see keys pressed in a frame, so the agent hands those on.
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  const MOD_KEYS = new Set(["KeyK", "KeyT", "KeyW", "KeyN", "Comma", "KeyI", "KeyR", "BracketLeft", "BracketRight",
+    "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "ArrowUp", "ArrowDown"]);
+  window.addEventListener("keydown", (e) => {
+    const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    const ours = (mod && !e.altKey && (MOD_KEYS.has(e.code) || (e.shiftKey && e.code === "KeyC")))
+      || (e.ctrlKey && !e.metaKey && e.code === "Tab")
+      || (e.altKey && !e.metaKey && !e.ctrlKey && ["KeyN", "KeyT", "KeyB"].includes(e.code));
+    if (!ours) return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.parent.postMessage({ claudeMux: "key", code: e.code, key: e.key, meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey }, "*");
+  }, true);
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent || !e.data || typeof e.data.claudeMux !== "string") return;
     switch (e.data.claudeMux) {

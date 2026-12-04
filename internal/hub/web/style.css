@@ -15,7 +15,7 @@
   --exited: #6B7383; --exited-fill: #454C5A; --exited-text: #8A92A2; --danger: #F38B8B; --switch-off: #3A4150; --knob-off: #C4C9D3;
   --shade: rgba(6, 7, 9, .55); --shadow: 0 24px 60px rgba(0, 0, 0, .5);
   --mono: "JetBrains Mono", "SF Mono", Menlo, monospace;
-  --side: 248px;
+  --side: 260px;
   color-scheme: dark;
 }
 :root[data-theme="light"] {
@@ -89,6 +89,24 @@ aside {
 .grip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 5; touch-action: none; }
 .grip:hover, .grip.dragging { background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
 body.resizing { cursor: col-resize; user-select: none; }
+.grip:focus-visible { outline: none; background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
+.gripw { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); padding: 2px 6px; border-radius: 4px; background: var(--accent); color: var(--on-accent); font: 11px var(--mono); white-space: nowrap; pointer-events: none; }
+/* Settings: General and Updates, a dot on Updates while a release is out. */
+.stabs { display: flex; gap: 18px; padding: 0 20px; border-bottom: 1px solid var(--dlg-line); }
+.stabs button { border: 0; background: transparent; padding: 8px 0; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; display: flex; align-items: center; gap: 6px; }
+.stabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.sdot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.upcard { border: 1px solid var(--dlg-line); border-radius: 8px; padding: 14px; display: grid; gap: 8px; margin: 12px 0; }
+.upcard .uphead { display: flex; align-items: center; gap: 10px; }
+.upcard .upname { font-weight: 600; }
+.upcard .notes { color: var(--text2); font-size: 12px; display: grid; gap: 2px; }
+.upcard .checked { color: var(--muted); font-size: 12px; }
+.goback { display: grid; gap: 8px; margin-top: 6px; }
+.goback .row { display: flex; gap: 8px; align-items: center; }
+.goback select { flex: 1; }
+.goback .ask { border: 1px solid var(--needs-line); background: var(--needs-bg); color: var(--needs-text); border-radius: 8px; padding: 10px 12px; display: grid; gap: 10px; font-size: 12px; }
+.goback .ask .row { justify-content: flex-end; }
+.btn.amber { background: var(--needs); border-color: var(--needs); color: var(--on-accent); }
 .brand { display: flex; align-items: center; gap: 8px; padding: 12px 10px 12px 14px; }
 .brand .title { font-weight: 700; font-size: 14px; letter-spacing: -.01em; white-space: nowrap; }
 .brand .winno { min-width: 18px; padding: 1px 5px; border-radius: 4px; background: var(--accent-soft); color: var(--accent-text); font: 600 11px var(--mono); text-align: center; }
@@ -155,13 +173,24 @@ body.compact .tab { padding-top: 5px; padding-bottom: 5px; }
 
 /* main */
 main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
-.head { display: flex; align-items: center; gap: 10px; height: 36px; flex: none; padding: 0 6px 0 16px; border-bottom: 1px solid var(--line); }
+.head { display: flex; align-items: center; gap: 10px; height: 36px; flex: none; padding: 0 6px 0 16px; border-bottom: 1px solid var(--line); position: relative; }
+/* A browser tab's page loading: a 2 px bar runs under the line. */
+.head.loading::after { content: ""; position: absolute; left: 0; bottom: -1px; height: 2px; width: 30%; background: var(--working); animation: loadbar 1.1s ease-in-out infinite; }
+@keyframes loadbar { from { left: -30%; } to { left: 100%; } }
+.head .crumb.short { flex: 0 1 auto; max-width: 30%; }
+.head .icon-btn + .icon-btn { margin-left: -8px; }
+.head .addr { flex: 1 1 240px; min-width: 120px; height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid transparent; background: var(--field); font: 12px var(--mono); color: var(--text2); }
+.head .addr:focus { outline: none; border-color: var(--in-focus); color: var(--text); }
 .head .tname { font-weight: 600; font-size: 13px; white-space: nowrap; }
 .head .icon-btn { flex: none; }
 .head .crumb { font: 12px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 200px; }
 .stage { flex: 1 1 auto; position: relative; min-height: 0; }
 .term { position: absolute; inset: 0; display: none; padding: 8px 4px 4px 12px; overflow: hidden; }
 .term.shown { display: block; }
+.view { position: absolute; inset: 0; display: none; background: #fff; }
+.view.shown { display: block; }
+.view iframe { width: 100%; height: 100%; border: 0; display: block; }
+body.resizing .view iframe { pointer-events: none; } /* the frame would take the drag */
 /* The terminal's scroll bar is off unless Settings turn it on: claude takes
    the wheel and scrolls its own view, so the terminal's history the bar
    shows isn't what you look at. The wheel still scrolls that history where

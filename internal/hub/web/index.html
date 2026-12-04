@@ -13,7 +13,7 @@
 </head>
 <body>
 <aside>
-  <div class="grip" id="grip" title="Drag to resize · double-click to reset"></div>
+  <div class="grip" id="grip" role="separator" aria-orientation="vertical" aria-label="Sidebar width" aria-valuemin="200" aria-valuemax="480" tabindex="0" title="Drag to resize · double-click to reset"><span class="gripw" id="gripW" hidden></span></div>
   <div class="brand">
     <span id="mark1"></span>
     <span class="title">claude-mux</span>
@@ -57,10 +57,14 @@
     <div class="dbody">
       <div class="seg kinds" id="tKinds" role="radiogroup" aria-label="Runs" hidden></div>
       <label class="field">Name<input id="tName" autocomplete="off" spellcheck="false"></label>
-      <label class="field">Directory
+      <label class="field" id="tCwdField">Directory
         <span class="withbtn"><input id="tCwd" class="mono-in" list="dirs" autocomplete="off" spellcheck="false">
           <button type="button" class="sqbtn" id="tPick" title="Choose folder" aria-label="Choose folder"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 6.5h6l2 2h10V19H3z"/></svg></button></span>
       </label>
+      <label class="field" id="tShellField">Shell<input id="tShell" class="mono-in" placeholder="your default shell" autocomplete="off" spellcheck="false">
+        <span class="hint">Empty: your default shell. Or a command, such as <span class="mono">bash -l</span> or <span class="mono">make watch</span>.</span></label>
+      <label class="field" id="tUrlField">Address<input id="tUrl" class="mono-in" placeholder="http://localhost:3000" autocomplete="off" spellcheck="false" inputmode="url">
+        <span class="hint" id="tUrlHint"></span></label>
     </div>
     <div class="fold first" id="tStartupFold">
       <button type="button" class="foldhead" id="tStartupBtn" aria-expanded="false"><span>Startup message</span><span class="switch" role="switch" aria-checked="false" id="tStartupSw" aria-label="Startup message"></span></button>
@@ -87,6 +91,7 @@
 <!-- Settings: a scrolling modal, short sections, one row per setting. -->
 <dialog id="setDlg" class="tall">
   <div class="dhead row"><h3>Settings</h3><button type="button" class="icon-btn" id="sX" aria-label="Close"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+  <div class="stabs" id="sTabs" role="tablist"><button type="button" role="tab" data-stab="general">General</button><button type="button" role="tab" data-stab="updates">Updates<span class="sdot" id="sUpDot" hidden></span></button></div>
   <div class="sbody" id="sBody"></div>
   <div class="sfoot"><span>State in <span class="mono" id="sState"></span></span><button type="button" class="link" id="sLog">Open log</button></div>
 </dialog>

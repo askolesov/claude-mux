@@ -29,7 +29,7 @@ func TestIsClaude(t *testing.T) {
 }
 
 func TestClaudeInTerminalWithoutHooks(t *testing.T) {
-	s := &Session{ID: "t", Kind: KindTerminal, status: StatusIdle}
+	s := &Session{ID: "t", Kind: KindTerminal, status: StatusIdle, startedAt: time.Now().Add(-time.Minute)}
 	m := &Manager{sessions: []*Session{s}}
 	s.fgPgid, s.fgClaude = 42, true // read once for pgid 42
 	s.lastOutput = time.Now()

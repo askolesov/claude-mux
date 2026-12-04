@@ -1,6 +1,9 @@
 package backend
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // hookTab is a manager with one tab of kind, as if its process had just
 // started, with status st and session id sid.
@@ -94,7 +97,7 @@ func TestApplyHookFollowsInSessionResume(t *testing.T) {
 }
 
 func TestTerminalCommandFinishedIsUnseen(t *testing.T) {
-	s := &Session{ID: "t", Kind: KindTerminal, status: StatusIdle}
+	s := &Session{ID: "t", Kind: KindTerminal, status: StatusIdle, startedAt: time.Now().Add(-time.Minute)}
 	s.setStatus(StatusWorking)
 	if s.View().Unseen {
 		t.Fatal("unseen while the command runs")
