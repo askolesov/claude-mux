@@ -16,12 +16,12 @@ body{margin:0}
 </helmet>
 <div style="width: 1440px; box-sizing: border-box; padding: 40px 48px 48px; background: #0F1115; color: #E6E8EC; font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 1.4; display: grid; grid-template-columns: 1fr 380px; gap: 32px">
 <div style="display: flex; flex-direction: column; gap: 10px">
-<div style="display: grid; grid-template-columns: 150px repeat(5, 1fr); align-items: end; gap: 8px; padding: 0 0 6px; font-size: 12px; color: #8A92A2">
+<div style="display: grid; grid-template-columns: 190px repeat(5, 1fr); align-items: end; gap: 8px; padding: 0 0 6px; font-size: 12px; color: #8A92A2">
 <span></span>
 <sc-for list="{{heads}}" as="h" hint-placeholder-count="5"><span style="text-align: center">{{h}}</span></sc-for>
 </div>
 <sc-for list="{{kinds}}" as="k" hint-placeholder-count="3">
-<div style="display: grid; grid-template-columns: 150px repeat(5, 1fr); align-items: center; gap: 8px; padding: 14px 0; border-top: 1px solid #252A33">
+<div style="display: grid; grid-template-columns: 190px repeat(5, 1fr); align-items: center; gap: 8px; padding: 14px 0; border-top: 1px solid #252A33">
 <div style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">{{k.name}}</span><span style="font-size: 12px; color: #8A92A2">{{k.note}}</span></div>
 <sc-for list="{{k.cells}}" as="g" hint-placeholder-count="5">
 <div style="display: flex; align-items: center; justify-content: center; gap: 22px; min-height: 76px">
@@ -34,12 +34,14 @@ body{margin:0}
 </sc-for>
 </div>
 </sc-for>
-<div style="font-size: 12px; color: #8A92A2; padding-top: 8px">Each cell: real size (in a 14 px slot), then 4×. Colour is the state; the soft halo of the same shape means "look at me"; exited is an outline.</div>
+<div style="font-size: 12px; color: #8A92A2; padding-top: 8px">Each cell: real size (in a 14 px slot), then 4×. Colour is the state; the soft halo of the same shape means "look at me"; exited or closed keeps its shape, filled in a dim grey. A browser tab: blue while a page loads, grey when it's loaded, the green halo when the page changed while you were away (a dev server reloaded it). Terminal and browser icons: Material Symbols Rounded, filled, by Google, Apache-2.0.</div>
 </div>
 <div style="display: flex; flex-direction: column; gap: 12px">
-<div style="font-weight: 600">All three together, at real size</div>
+<sc-for list="{{trees}}" as="tr" hint-placeholder-count="1">
+<div style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px">
+<div style="font-weight: 600">{{tr.title}}</div>
 <div style="padding: 6px 8px; border-radius: 8px; background: #14171C; border: 1px solid #252A33">
-<sc-for list="{{rows}}" as="rw" hint-placeholder-count="8">
+<sc-for list="{{tr.rows}}" as="rw" hint-placeholder-count="8">
 <div style="{{rw.style}}">
 <sc-if value="{{rw.isGroup}}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#8A92A2" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="{{rw.chev}}"><path d="m6 9 6 6 6-6"></path></svg></sc-if>
 <sc-if value="{{rw.isTab}}" hint-placeholder-val="{{ true }}"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" style="overflow: visible; flex: none"><path d="{{rw.d}}" fill="{{rw.halo}}" stroke="{{rw.halo}}" stroke-width="7" stroke-linejoin="round"></path><path fill-rule="evenodd" d="{{rw.d}}" fill="{{rw.fill}}" stroke="{{rw.stroke}}" stroke-width="{{rw.sw}}" stroke-linejoin="round"></path></svg></sc-if>
@@ -48,46 +50,53 @@ body{margin:0}
 </sc-for>
 </div>
 </div>
+</sc-for>
+</div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":500}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":560}}'>
 class Component extends DCLogic {
   renderVals() {
     const C = { working: '#7AA2F7', ready: '#4FD18B', idle: '#8A92A2', needs: '#F5B14C', exited: '#6B7383' };
     const H = { ready: 'rgba(79,209,139,0.25)', needs: 'rgba(245,177,76,0.25)' };
+    // Our own shapes, 14-unit grid. Cut-outs use even-odd; an exited or closed tab is the bare outline.
     const S = {
-      claude: 'M3.9 3.6h6.2a1.7 1.7 0 0 1 1.7 1.7v3.4a1.7 1.7 0 0 1-1.7 1.7H3.9a1.7 1.7 0 0 1-1.7-1.7V5.3a1.7 1.7 0 0 1 1.7-1.7zM4.3 6.6a1 1 0 1 0 2 0 1 1 0 1 0-2 0zM7.7 6.6a1 1 0 1 0 2 0 1 1 0 1 0-2 0z',
-      codex: 'M7 2.2a4.8 4.8 0 1 1 0 9.6 4.8 4.8 0 1 1 0-9.6z',
-      codexExited: 'M7 2.2a4.8 4.8 0 1 1 0 9.6 4.8 4.8 0 1 1 0-9.6z',
-      claudeExited: 'M3.9 3.6h6.2a1.7 1.7 0 0 1 1.7 1.7v3.4a1.7 1.7 0 0 1-1.7 1.7H3.9a1.7 1.7 0 0 1-1.7-1.7V5.3a1.7 1.7 0 0 1 1.7-1.7z',
-      term: 'M4.6 2.7 11.7 7l-7.1 4.3z'
+      "claude": "M2.1 7a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0-9.8 0z",
+      "term": "M2.04 11.67 q-0.35 0 -0.61 -0.26 t-0.26 -0.61 v-7.58 q0 -0.35 0.26 -0.61 t0.61 -0.26 h9.92 q0.35 0 0.61 0.26 t0.26 0.61 v7.58 q0 0.35 -0.26 0.61 t-0.61 0.26 H2.04Zm0 -0.88 h9.92 v-6.36 H2.04 v6.36Zm3.22 -3.18 l-1.21 -1.21 q-0.13 -0.13 -0.12 -0.31 t0.14 -0.31 q0.13 -0.13 0.31 -0.13 t0.31 0.13 l1.52 1.52 q0.13 0.13 0.13 0.31 t-0.13 0.31 L4.68 9.44 q-0.13 0.13 -0.31 0.13 t-0.31 -0.13 q-0.13 -0.13 -0.13 -0.31 t0.13 -0.31 l1.2 -1.21Zm2.32 2.19 q-0.19 0 -0.31 -0.12 T7.15 9.36 q0 -0.19 0.12 -0.31 T7.58 8.93 h2.33 q0.19 0 0.31 0.12 T10.35 9.36 q0 0.19 -0.12 0.31 T9.92 9.8 H7.58Z",
+      "browser": "M4.72 12.37 Q3.66 11.91 2.87 11.13 t-1.25 -1.85 Q1.17 8.21 1.17 7 t0.46 -2.27 Q2.09 3.66 2.87 2.87 t1.85 -1.25 Q5.79 1.17 7 1.17 t2.27 0.46 Q10.34 2.09 11.13 2.87 t1.25 1.85 Q12.83 5.79 12.83 7 t-0.46 2.27 Q11.91 10.34 11.13 11.13 t-1.85 1.25 Q8.21 12.83 7 12.83 t-2.27 -0.46ZM6.37 11.94 v-1.2 q-0.51 0 -0.86 -0.38 t-0.35 -0.89 v-0.64 L2.17 5.85 q-0.07 0.29 -0.1 0.58 t-0.03 0.58 q0 1.9 1.23 3.31 T6.37 11.94Zm4.29 -1.57 q0.64 -0.7 0.97 -1.57 T11.96 7 q0 -1.55 -0.85 -2.81 T8.85 2.35 v0.26 q0 0.51 -0.35 0.89 t-0.86 0.38 h-1.27 v1.27 q0 0.25 -0.2 0.41 T5.73 5.72 h-1.21 v1.28 h3.76 q0.25 0 0.41 0.19 t0.16 0.44 v1.85 h0.63 q0.42 0 0.74 0.25 t0.44 0.64Z"
     };
+    const SOFT = {};
     const cell = (kind, state, unread) => {
       if (!state) return { on: false, off: true };
       const color = C[state];
       const exited = state === 'exited';
-      return { on: true, off: false, label: kind + ' ' + state, d: S[kind + (exited && S[kind + 'Exited'] ? 'Exited' : '')],
+      // Never empty inside: an exited or closed tab keeps its filled shape, in a dim grey.
+      return { on: true, off: false, label: kind + ' ' + state, d: S[kind],
         halo: state === 'needs' ? H.needs : unread ? H.ready : 'none',
-        fill: exited ? 'none' : color, stroke: color, sw: exited ? 1.5 : kind === 'term' ? 0.8 : 0 };
+        fill: exited ? '#454C5A' : color, stroke: exited ? '#454C5A' : color, sw: SOFT[kind] || 0 };
     };
     const agent = [['working'], ['ready'], ['ready', true], ['needs'], ['exited']];
-    const term = [['working'], ['idle'], ['ready', true], null, ['exited']];
+    const quiet = [['working'], ['idle'], ['ready', true], null, ['exited']];
+    const row = (kind, name, note, states) => ({ name: name, note: note, cells: states.map((a) => a ? cell(kind, a[0], a[1]) : cell()) });
     const tab = (kind, state, unread, name, depth) => Object.assign({ isTab: true, isGroup: false, name: name,
       style: 'display:flex;align-items:center;gap:8px;height:26px;padding-left:' + (4 + depth * 16) + 'px',
       nameStyle: 'font-size:13px;color:' + (state === 'exited' ? '#8A92A2' : '#E6E8EC') }, cell(kind, state, unread));
     const group = (name, depth, open) => ({ isTab: false, isGroup: true, name: name, chev: 'flex:none;transform:rotate(' + (open ? '0' : '-90') + 'deg)',
       style: 'display:flex;align-items:center;gap:8px;height:26px;padding-left:' + (4 + depth * 16) + 'px',
       nameStyle: 'font-size:12px;font-weight:600;color:#C4C9D3' });
+    const tree = (t, b) => [group('api', 0, true), tab('claude', 'working', false, 'rpc-gateway', 1), tab('claude', 'needs', false, 'billing-fix', 1),
+      tab(t, 'working', false, 'dev-server', 1), tab(b, 'working', false, 'localhost:3000', 1), tab(b, 'ready', true, 'docs preview', 1),
+      group('infra', 0, false), tab(t, 'idle', false, 'shell', 0), tab(b, 'idle', false, 'grafana', 0), tab(t, 'exited', false, 'flaky-tests', 0)];
     return {
-      heads: ['Working', 'Ready / idle', 'Not seen', 'Needs you', 'Exited'],
+      heads: ['Working / loading', 'Ready / idle', 'Not seen', 'Needs you', 'Exited / closed'],
       kinds: [
-        { name: 'Claude', note: 'wide rounded rectangle', cells: agent.map((a) => cell('claude', a[0], a[1])) },
-        { name: 'Codex', note: 'circle', cells: agent.map((a) => cell('codex', a[0], a[1])) },
-        { name: 'Terminal', note: 'triangle, pointing right; idle is grey', cells: term.map((a) => a ? cell('term', a[0], a[1]) : cell()) }
+        row('claude', 'Claude', 'a circle', agent),
+        row('term', 'Terminal', 'Material Symbols “terminal”, rounded, filled', quiet),
+        row('browser', 'Browser', 'Material Symbols “public”, rounded, filled', quiet)
       ],
-      rows: [group('api', 0, true), tab('claude', 'working', false, 'rpc-gateway', 1), tab('claude', 'needs', false, 'billing-fix', 1),
-        tab('codex', 'working', false, 'ledger-sync', 1), tab('codex', 'ready', true, 'invoice-export', 1), group('infra', 0, false),
-        tab('term', 'working', false, 'dev-server', 0), tab('term', 'idle', false, 'shell', 0), tab('term', 'exited', false, 'flaky-tests', 0)]
+      trees: [
+        { title: 'All three together, at real size', rows: tree('term', 'browser') }
+      ]
     };
   }
 }

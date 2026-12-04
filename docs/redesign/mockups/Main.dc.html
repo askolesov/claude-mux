@@ -17,17 +17,19 @@ body{margin:0}
 <div style="min-height: 900px; display: flex; flex-direction: column; background: {{c.bg}}; color: {{c.text}}; font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 1.4">
 <div style="flex: 1 1 auto; display: flex; flex-wrap: wrap; min-height: 0">
 
-<aside style="position: relative; flex: 1 1 248px; max-width: 100%; display: flex; flex-direction: column; background: {{c.panel}}; border-right: 1px solid {{c.line}}">
+<aside style="position: relative; flex: {{asideFlex}}; max-width: 100%; display: flex; flex-direction: column; background: {{c.panel}}; border-right: 1px solid {{c.line}}">
 <div style="display: flex; align-items: center; gap: 8px; padding: 12px 10px 12px 14px">
 <svg width="20" height="20" viewBox="0 0 64 64" aria-hidden="true" style="flex: none"><rect width="64" height="64" rx="14" fill="#161A21"></rect><rect x="20" y="10" width="34" height="27" rx="5" fill="#2E3542"></rect><rect x="10" y="22" width="36" height="30" rx="5" fill="#0B0D10" stroke="#7AA2F7" stroke-width="4"></rect><path d="M17 31l6 5-6 5" fill="none" stroke="#E6E8EC" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"></path></svg>
 <span style="font-weight: 700; font-size: 14px; letter-spacing: -0.01em; flex: 1">agent-mux</span>
-<button type="button" onClick="{{togglePlus}}" aria-haspopup="menu" aria-expanded="{{plusOpen}}" aria-label="New" title="New Claude, Codex or terminal, next to the selected tab · ⌥N repeats the last" style="width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; cursor: pointer; color: {{c.text2}}; background: {{plusBg}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+<button type="button" onClick="{{togglePlus}}" aria-haspopup="menu" aria-expanded="{{plusOpen}}" aria-label="New" title="New Claude, terminal or browser tab, next to the selected tab · ⌥N repeats the last" style="width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; cursor: pointer; color: {{c.text2}}; background: {{plusBg}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
 <a href="Settings.dc.html" aria-label="Settings" style="width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: {{c.muted}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"></path><circle cx="15" cy="6" r="2"></circle><circle cx="9" cy="12" r="2"></circle><circle cx="17" cy="18" r="2"></circle></svg></a>
 </div>
 <sc-if value="{{plusOpen}}" hint-placeholder-val="{{ false }}">
 <div role="menu" aria-label="New" style="position: absolute; top: 46px; left: 96px; z-index: 6; width: 200px; box-sizing: border-box; padding: 4px; background: {{c.pop}}; border: 1px solid {{c.line}}; border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,0.4)">
 <sc-for list="{{plusItems}}" as="mi" hint-placeholder-count="3">
-<a href="NewTab.dc.html" role="menuitem" style="{{mi.style}}"><span style="{{mi.gWrap}}"><sc-if value="{{mi.isDot}}" hint-placeholder-val="{{ true }}"><span style="{{mi.dotStyle}}"></span></sc-if><sc-if value="{{mi.isGlyph}}" hint-placeholder-val="{{ false }}"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" style="overflow: visible"><path d="{{mi.gD}}" fill="{{mi.hColor}}" stroke="{{mi.hColor}}" stroke-width="7" stroke-linejoin="round"></path><path fill-rule="evenodd" d="{{mi.gD}}" fill="{{mi.gFill}}" stroke="{{mi.gStroke}}" stroke-width="{{mi.gSw}}" stroke-linejoin="round"></path></svg></sc-if></span><span style="flex: 1">{{mi.label}}</span><span style="font-size: 11px; color: {{c.muted}}">{{mi.key}}</span></a>
+<div>
+<sc-if value="{{mi.sepAbove}}" hint-placeholder-val="{{ false }}"><div role="separator" style="height: 1px; margin: 4px 6px; background: {{c.line}}"></div></sc-if><a href="{{mi.href}}" role="menuitem" style="{{mi.style}}"><span style="{{mi.gWrap}}"><sc-if value="{{mi.isDot}}" hint-placeholder-val="{{ true }}"><span style="{{mi.dotStyle}}"></span></sc-if><sc-if value="{{mi.isGlyph}}" hint-placeholder-val="{{ false }}"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" style="overflow: visible"><path d="{{mi.gD}}" fill="{{mi.hColor}}" stroke="{{mi.hColor}}" stroke-width="7" stroke-linejoin="round"></path><path fill-rule="evenodd" d="{{mi.gD}}" fill="{{mi.gFill}}" stroke="{{mi.gStroke}}" stroke-width="{{mi.gSw}}" stroke-linejoin="round"></path></svg></sc-if></span><span style="flex: 1">{{mi.label}}</span><span style="font-size: 11px; color: {{c.muted}}">{{mi.key}}</span></a>
+</div>
 </sc-for>
 </div>
 </sc-if>
@@ -97,14 +99,43 @@ body{margin:0}
 <span style="flex: 1; color: {{c.text2}}">0.9.3 is out</span>
 <button type="button" style="border: 0; padding: 0; background: transparent; color: {{c.accentText}}; font: inherit; font-weight: 600; cursor: pointer">Update and restart</button>
 </div>
+<div role="separator" aria-orientation="vertical" aria-label="Resize the sidebar" aria-valuenow="{{sideW}}" aria-valuemin="200" aria-valuemax="480" tabindex="0" title="Drag to resize · double-click to reset" style="position: absolute; top: 0; bottom: 0; right: -4px; width: 7px; cursor: col-resize; z-index: 4"><span style="{{handleLine}}"></span></div>
+<sc-if value="{{resizing}}" hint-placeholder-val="{{ false }}"><div style="position: absolute; top: 640px; right: 12px; z-index: 7; padding: 3px 8px; border-radius: 5px; background: {{c.pop}}; border: 1px solid {{c.line}}; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: {{c.text2}}; white-space: nowrap">{{sideW}} px</div></sc-if>
 </aside>
 <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; background: {{c.bg}}">
 <div style="display: flex; align-items: center; gap: 10px; height: 36px; box-sizing: border-box; padding: 0 6px 0 16px; border-bottom: 1px solid {{c.line}}">
 <span style="font-weight: 600; font-size: 13px; white-space: nowrap">{{cur.name}}</span>
-<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: {{c.muted}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 200px">{{cur.crumb}}</span>
+<sc-if value="{{plainHead}}" hint-placeholder-val="{{ true }}"><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: {{c.muted}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 200px">{{cur.crumb}}</span></sc-if>
+<sc-if value="{{webHead}}" hint-placeholder-val="{{ false }}">
+<span style="font-size: 12px; color: {{c.muted}}; white-space: nowrap">{{cur.where}}</span>
+<span style="display: flex; align-items: center; gap: 2px; flex: none">
+<button type="button" aria-label="Back" title="Back (⌘[)" style="width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: {{c.text2}}; cursor: pointer"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></button>
+<button type="button" aria-label="Forward" title="Forward (⌘])" disabled style="width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: {{c.muted}}; opacity: 0.45"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></button>
+<button type="button" aria-label="{{reloadLabel}}" title="{{reloadLabel}} (⌘R)" style="width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: {{c.text2}}; cursor: pointer"><sc-if value="{{loading}}" hint-placeholder-val="{{ true }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></sc-if><sc-if value="{{loaded}}" hint-placeholder-val="{{ false }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5"></path><path d="M20 3v5.5h-5.5"></path></svg></sc-if></button>
+</span>
+<input aria-label="Address" value="{{cur.url}}" style="flex: 1 1 200px; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 10px; border: 1px solid {{c.line}}; border-radius: 6px; background: {{c.field}}; color: {{c.text}}; font-family: 'JetBrains Mono', monospace; font-size: 12px; outline: none">
+<button type="button" aria-label="Open in your default browser" title="Open in your default browser" style="width: 28px; height: 28px; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: {{c.muted}}; cursor: pointer"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"></path></svg></button>
+</sc-if>
 <a href="TabSettings.dc.html" aria-label="Tab settings" title="Tab settings (⌘I)" style="width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 6px; color: {{c.muted}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg></a>
 </div>
+<sc-if value="{{showBar}}" hint-placeholder-val="{{ false }}"><div aria-hidden="true" style="height: 2px; background: {{c.line}}"><div style="width: 62%; height: 2px; background: {{c.working}}"></div></div></sc-if>
 <div style="flex: 1 1 auto; display: flex; min-height: 0">
+<sc-if value="{{isWeb}}" hint-placeholder-val="{{ false }}">
+<section aria-label="{{cur.name}}, a web page" style="flex: 1; min-width: 0; background: {{web.bg}}; overflow: hidden; font-family: Inter, system-ui, sans-serif">
+<div style="display: flex; align-items: center; gap: 18px; height: 52px; padding: 0 32px; border-bottom: 1px solid {{web.line}}; color: {{web.text}}">
+<span style="font-weight: 700; font-size: 15px">Invoices</span>
+<span style="font-size: 13px; color: {{web.muted}}">Overview</span><span style="font-size: 13px; color: {{web.muted}}">Customers</span><span style="font-size: 13px; color: {{web.muted}}">Exports</span>
+</div>
+<div style="padding: 28px 32px; display: flex; flex-direction: column; gap: 14px; color: {{web.text}}">
+<div style="font-size: 22px; font-weight: 700">March invoices</div>
+<div style="font-size: 13px; color: {{web.muted}}">Totals per line, in minor units. 214 invoices, 3 currencies.</div>
+<sc-for list="{{web.rows}}" as="w" hint-placeholder-count="6">
+<div style="display: flex; gap: 16px; padding: 10px 14px; border: 1px solid {{web.line}}; border-radius: 8px; font-size: 13px"><span style="flex: 1">{{w.a}}</span><span style="width: 120px; color: {{web.muted}}">{{w.b}}</span><span style="width: 90px; text-align: right; font-family: 'JetBrains Mono', monospace">{{w.c}}</span></div>
+</sc-for>
+</div>
+</section>
+</sc-if>
+<sc-if value="{{isTerm}}" hint-placeholder-val="{{ true }}">
 <section aria-label="{{cur.name}}" style="flex: 1; min-width: 0; background: {{c.term}}; padding: 14px 18px; font-family: 'JetBrains Mono', monospace; font-size: 13px; line-height: 1.65; overflow: hidden">
 <sc-for list="{{lines}}" as="l" hint-placeholder-count="8">
 <div>
@@ -125,18 +156,19 @@ body{margin:0}
 </div>
 </sc-for>
 </section>
+</sc-if>
 </div>
 </main>
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"rows":{"editor":"enum","options":["one","two"],"default":"one"},"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"contextMenu":{"editor":"enum","options":["","local","g-api","g-pay","g-infra","build-box","billing-fix"],"default":""},"newGroupIn":{"editor":"enum","options":["","g-api","g-pay","g-infra"],"default":""},"agents":{"editor":"boolean","default":true},"plusMenu":{"editor":"boolean","default":false},"renameTab":{"editor":"enum","options":["","rpc-gateway","ledger-sync","k8s-watch"],"default":""},"activeTab":{"editor":"enum","options":["rpc-gateway","billing-fix","ledger-sync","invoice-export","docs-site","terraform-plan","k8s-watch","release-v0.9","flaky-tests"],"default":"billing-fix"},"$preview":{"width":1440,"height":900}}'>
+<script type="text/x-dc" data-dc-script data-props='{"rows":{"editor":"enum","options":["one","two"],"default":"one"},"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"contextMenu":{"editor":"enum","options":["","local","g-api","g-pay","g-infra","build-box","billing-fix","invoice-export","terraform-plan"],"default":""},"newGroupIn":{"editor":"enum","options":["","g-api","g-pay","g-infra"],"default":""},"agents":{"editor":"boolean","default":true},"plusMenu":{"editor":"boolean","default":false},"renameTab":{"editor":"enum","options":["","rpc-gateway","ledger-sync","k8s-watch"],"default":""},"resizing":{"editor":"boolean","default":false},"activeTab":{"editor":"enum","options":["rpc-gateway","billing-fix","ledger-sync","invoice-export","docs-site","terraform-plan","k8s-watch","release-v0.9","flaky-tests"],"default":"billing-fix"},"$preview":{"width":1440,"height":900}}'>
 class Component extends DCLogic {
   renderVals() {
     const s = this.state || {};
     const THEMES = {
-      dark: { bg: '#0F1115', panel: '#14171C', line: '#252A33', field: '#1B1F26', sel: '#232834', term: '#0B0D10', termLine: '#1E222A', boxLine: '#3A3F4A', text: '#E6E8EC', text2: '#C4C9D3', muted: '#8A92A2', accent: '#7AA2F7', accentSoft: '#1B2233', pop: '#1B1F26', danger: '#F38B8B', accentText: '#AFC6FA', onAccent: '#0F1115', working: '#7AA2F7', ready: '#4FD18B', needs: '#F5B14C', readyHalo: 'rgba(79,209,139,0.25)', halo: 'rgba(245,177,76,0.25)', exited: '#6B7383', exitedText: '#8A92A2', termText: '#D7DAE0', termDim: '#9098A8', termStrong: '#E6E8EC', mark: '#161A21', markFg: '#E6E8EC' },
-      light: { bg: '#FFFFFF', panel: '#F6F7F9', line: '#E3E6EB', field: '#ECEEF2', sel: '#E2E7F0', term: '#FBFBFC', termLine: '#E3E6EB', boxLine: '#C9CED8', text: '#1D2129', text2: '#3D4452', muted: '#626A7A', accent: '#2F5FD0', accentSoft: '#E8EEFB', pop: '#FFFFFF', danger: '#C93C3C', accentText: '#2A55BD', onAccent: '#FFFFFF', working: '#2F5FD0', ready: '#1F9D5C', needs: '#B86F0A', readyHalo: 'rgba(31,157,92,0.2)', halo: 'rgba(184,111,10,0.2)', exited: '#9AA1AD', exitedText: '#7A8291', termText: '#2B303A', termDim: '#626A7A', termStrong: '#1D2129', mark: '#1D2129', markFg: '#FFFFFF' }
+      dark: { bg: '#0F1115', panel: '#14171C', line: '#252A33', field: '#1B1F26', sel: '#232834', term: '#0B0D10', termLine: '#1E222A', boxLine: '#3A3F4A', text: '#E6E8EC', text2: '#C4C9D3', muted: '#8A92A2', accent: '#7AA2F7', accentSoft: '#1B2233', pop: '#1B1F26', danger: '#F38B8B', accentText: '#AFC6FA', onAccent: '#0F1115', working: '#7AA2F7', ready: '#4FD18B', needs: '#F5B14C', readyHalo: 'rgba(79,209,139,0.25)', halo: 'rgba(245,177,76,0.25)', exited: '#6B7383', exitedFill: '#454C5A', exitedText: '#8A92A2', termText: '#D7DAE0', termDim: '#9098A8', termStrong: '#E6E8EC', mark: '#161A21', markFg: '#E6E8EC' },
+      light: { bg: '#FFFFFF', panel: '#F6F7F9', line: '#E3E6EB', field: '#ECEEF2', sel: '#E2E7F0', term: '#FBFBFC', termLine: '#E3E6EB', boxLine: '#C9CED8', text: '#1D2129', text2: '#3D4452', muted: '#626A7A', accent: '#2F5FD0', accentSoft: '#E8EEFB', pop: '#FFFFFF', danger: '#C93C3C', accentText: '#2A55BD', onAccent: '#FFFFFF', working: '#2F5FD0', ready: '#1F9D5C', needs: '#B86F0A', readyHalo: 'rgba(31,157,92,0.2)', halo: 'rgba(184,111,10,0.2)', exited: '#9AA1AD', exitedFill: '#C9CED8', exitedText: '#7A8291', termText: '#2B303A', termDim: '#626A7A', termStrong: '#1D2129', mark: '#1D2129', markFg: '#FFFFFF' }
     };
     const c = THEMES[this.props.theme] || THEMES.dark;
     const twoLine = this.props.rows === 'two';
@@ -168,14 +200,21 @@ class Component extends DCLogic {
       'build-box': ['release-v0.9', 'flaky-tests'],
       'sandbox': []
     };
-    // With agents on, tabs run Claude, Codex or a plain terminal (a shell: running, idle or done).
+    let byIdTmp;
+    // Three kinds of tab: Claude, a terminal (a shell: running, idle or done) and a browser (loading, loaded, or
+    // changed while you looked elsewhere). A terminal that runs claude shows Claude's glyph and states while it does.
     const AGENTS = this.props.agents !== false;
     if (AGENTS) {
       const K = {
-        'ledger-sync': ['codex', 'working'], 'invoice-export': ['codex', 'ready', true], 'release-v0.9': ['codex', 'needs'],
-        'terraform-plan': ['term', 'ready', true], 'k8s-watch': ['term', 'working'], 'docs-site': ['term', 'idle'], 'flaky-tests': ['term', 'exited']
+        'ledger-sync': ['claude', 'ready', true],
+        'invoice-export': ['browser', 'working', false, 'localhost:3000', 'http://localhost:3000/invoices'],
+        'terraform-plan': ['term', 'ready', true], 'k8s-watch': ['term', 'working'],
+        'docs-site': ['browser', 'idle', false, 'docs preview', 'http://localhost:4000/docs'],
+        'release-v0.9': ['claude', 'working'], 'flaky-tests': ['term', 'exited']
       };
-      TABS.forEach((t) => { const k = K[t.id]; if (k) { t.kind = k[0]; t.status = k[1]; t.unread = !!k[2]; } });
+      TABS.forEach((t) => { const k = K[t.id]; if (k) { t.kind = k[0]; t.status = k[1]; t.unread = !!k[2]; if (k[3]) { t.label = k[3]; t.url = k[4]; t.cwd = k[4].replace('http://', ''); } } });
+      // k8s-watch is a terminal where claude was started by hand: it shows as Claude while claude runs there.
+      byIdTmp = TABS.filter((t) => t.id === 'k8s-watch')[0]; byIdTmp.runsClaude = true;
     }
     const byId = {}; TABS.forEach((t) => { byId[t.id] = t; });
     const envOf = {}; const pathOf = {};
@@ -195,44 +234,46 @@ class Component extends DCLogic {
       const halo = t.status === 'needs' ? ';box-shadow:0 0 0 3px ' + c.halo : (t.status === 'ready' && t.unread) ? ';box-shadow:0 0 0 3px ' + c.readyHalo : '';
       return 'width:8px;height:8px;border-radius:50%;flex:none;background:' + COL[t.status] + halo;
     };
-    // The glyph: one pure shape per kind, all of a like weight. Claude a wide rounded rectangle, Codex a circle,
-    // a terminal a triangle pointing right. Colour is the state; the ring (a soft halo of the same shape) means "look at me".
+    // The glyph: one pure shape per kind, of a like weight. Claude a circle; terminal and browser are Material Symbols
+    // “terminal” and “public” (rounded, filled; Apache-2.0). Colour is the state; the soft halo of the same shape means "look at me". Never empty inside: an exited
+    // or closed tab keeps its shape, filled in a dim grey.
     const SHAPES = {
-      claude: 'M3.9 3.6h6.2a1.7 1.7 0 0 1 1.7 1.7v3.4a1.7 1.7 0 0 1-1.7 1.7H3.9a1.7 1.7 0 0 1-1.7-1.7V5.3a1.7 1.7 0 0 1 1.7-1.7zM4.3 6.6a1 1 0 1 0 2 0 1 1 0 1 0-2 0zM7.7 6.6a1 1 0 1 0 2 0 1 1 0 1 0-2 0z',
-      codex: 'M7 2.2a4.8 4.8 0 1 1 0 9.6 4.8 4.8 0 1 1 0-9.6z',
-      codexExited: 'M7 2.2a4.8 4.8 0 1 1 0 9.6 4.8 4.8 0 1 1 0-9.6z',
-      claudeExited: 'M3.9 3.6h6.2a1.7 1.7 0 0 1 1.7 1.7v3.4a1.7 1.7 0 0 1-1.7 1.7H3.9a1.7 1.7 0 0 1-1.7-1.7V5.3a1.7 1.7 0 0 1 1.7-1.7z',
-      term: 'M4.6 2.7 11.7 7l-7.1 4.3z'
+      claude: 'M2.1 7a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0-9.8 0z',
+      term: 'M2.04 11.67 q-0.35 0 -0.61 -0.26 t-0.26 -0.61 v-7.58 q0 -0.35 0.26 -0.61 t0.61 -0.26 h9.92 q0.35 0 0.61 0.26 t0.26 0.61 v7.58 q0 0.35 -0.26 0.61 t-0.61 0.26 H2.04Zm0 -0.88 h9.92 v-6.36 H2.04 v6.36Zm3.22 -3.18 l-1.21 -1.21 q-0.13 -0.13 -0.12 -0.31 t0.14 -0.31 q0.13 -0.13 0.31 -0.13 t0.31 0.13 l1.52 1.52 q0.13 0.13 0.13 0.31 t-0.13 0.31 L4.68 9.44 q-0.13 0.13 -0.31 0.13 t-0.31 -0.13 q-0.13 -0.13 -0.13 -0.31 t0.13 -0.31 l1.2 -1.21Zm2.32 2.19 q-0.19 0 -0.31 -0.12 T7.15 9.36 q0 -0.19 0.12 -0.31 T7.58 8.93 h2.33 q0.19 0 0.31 0.12 T10.35 9.36 q0 0.19 -0.12 0.31 T9.92 9.8 H7.58Z',
+      browser: 'M4.72 12.37 Q3.66 11.91 2.87 11.13 t-1.25 -1.85 Q1.17 8.21 1.17 7 t0.46 -2.27 Q2.09 3.66 2.87 2.87 t1.85 -1.25 Q5.79 1.17 7 1.17 t2.27 0.46 Q10.34 2.09 11.13 2.87 t1.25 1.85 Q12.83 5.79 12.83 7 t-0.46 2.27 Q11.91 10.34 11.13 11.13 t-1.85 1.25 Q8.21 12.83 7 12.83 t-2.27 -0.46ZM6.37 11.94 v-1.2 q-0.51 0 -0.86 -0.38 t-0.35 -0.89 v-0.64 L2.17 5.85 q-0.07 0.29 -0.1 0.58 t-0.03 0.58 q0 1.9 1.23 3.31 T6.37 11.94Zm4.29 -1.57 q0.64 -0.7 0.97 -1.57 T11.96 7 q0 -1.55 -0.85 -2.81 T8.85 2.35 v0.26 q0 0.51 -0.35 0.89 t-0.86 0.38 h-1.27 v1.27 q0 0.25 -0.2 0.41 T5.73 5.72 h-1.21 v1.28 h3.76 q0.25 0 0.41 0.19 t0.16 0.44 v1.85 h0.63 q0.42 0 0.74 0.25 t0.44 0.64Z'
     };
     const glyph = (kind, t) => {
       const base = { gWrap: 'flex:none;width:14px;height:14px;display:grid;place-items:center', isDot: false, isGlyph: false, dotStyle: '', gD: '', hColor: 'none', gFill: 'none', gStroke: 'none', gSw: 0 };
       if (kind === 'none') return base;
       if (!AGENTS) return Object.assign(base, { isDot: true, dotStyle: t ? dot(t) : '' });
+      const k = t && t.runsClaude ? 'claude' : (kind || 'claude');
       const st = t ? t.status : '';
-      const color = !t ? c.text2 : st === 'exited' ? c.exited : st === 'idle' ? c.muted : COL[st];
+      const color = !t ? c.text2 : st === 'exited' ? c.exitedFill : st === 'idle' ? c.muted : COL[st];
       const halo = t && (st === 'needs' ? c.halo : st === 'ready' && t.unread ? c.readyHalo : '');
-      const exited = st === 'exited';
-      // Filled shapes get a thin stroke of their own colour so the corners soften; exited ones are outlines.
-      return Object.assign(base, { isGlyph: true, gD: SHAPES[(kind || 'claude') + (exited && SHAPES[(kind || 'claude') + 'Exited'] ? 'Exited' : '')], hColor: halo || 'none',
-        gFill: exited ? 'none' : color, gStroke: color, gSw: exited ? 1.5 : kind === 'term' ? 0.8 : 0 });
+      return Object.assign(base, { isGlyph: true, gD: SHAPES[k], hColor: halo || 'none', gFill: color, gStroke: color, gSw: 0 });
     };
     const collapsed = s.collapsed || (AGENTS ? {} : { 'g-infra': true });
     const ctx = s.ctx !== undefined ? s.ctx : (this.props.contextMenu || '');
     const newGroupIn = this.props.newGroupIn || '';
-    const NEW = AGENTS ? [['New Claude', '⌥N', false, 'claude'], ['New Codex', '', false, 'codex'], ['New terminal', '', false, 'term'], null, ['New group', '⇧⌥N']] : [['New tab', '⌥N'], ['New group', '⇧⌥N']];
+    // Every New has a shortcut; the + menu and right-click offer the same list.
+    const KEYS = { term: '⌥T', browser: '⌥B' };
+    const NEW = AGENTS ? [['New Claude', '⌥N', false, 'claude'], ['New terminal', KEYS.term, false, 'term'], ['New browser tab', KEYS.browser, false, 'browser'], null, ['New group', '⇧⌥N']] : [['New tab', '⌥N'], ['New group', '⇧⌥N']];
     const ITEMS = {
       env: NEW.concat([null, ['Reconnect', ''], ['Environment settings…', '']]),
       envRemovable: [null, ['Remove environment', '', true]],
       group: NEW.concat([null, ['Rename', 'F2'], ['Collapse', '←'], null, ['Delete group', '⌫', true]]),
       tab: [['Tab settings…', '⌘I'], ['Rename', 'F2'], ['Duplicate', ''], ['Move to…', ''], null, ['Restart', ''], ['Close tab', '⌘W', true]],
-      deadTab: [['Tab settings…', '⌘I'], ['Rename', 'F2'], ['Duplicate', ''], ['Move to…', ''], null, ['Resume', '↵'], ['Close tab', '⌘W', true]]
+      deadTab: [['Tab settings…', '⌘I'], ['Rename', 'F2'], ['Duplicate', ''], ['Move to…', ''], null, ['Resume', '↵'], ['Close tab', '⌘W', true]],
+      // The actions follow the kind of tab.
+      webTab: [['Tab settings…', '⌘I'], ['Rename', 'F2'], ['Duplicate', ''], ['Move to…', ''], null, ['Reload', '⌘R'], ['Copy address', '⇧⌘C'], ['Open in default browser', ''], null, ['Close tab', '⌘W', true]],
+      termTab: [['Tab settings…', '⌘I'], ['Rename', 'F2'], ['Duplicate', ''], ['Move to…', ''], null, ['Restart shell', ''], ['Close tab', '⌘W', true]]
     };
     const ctxFor = (kind, id, depth) => ({
       // The local environment can't be removed; an exited tab resumes instead of restarting.
       ctxOpen: ctx === id,
       openCtx: (e) => { if (e && e.preventDefault) e.preventDefault(); this.setState({ ctx: ctx === id ? '' : id }); },
       ctxStyle: 'position:absolute;top:calc(100% - 4px);left:' + Math.min(padFor(depth) + 18, 28) + 'px;z-index:5;width:210px;box-sizing:border-box;padding:4px;background:' + c.pop + ';border:1px solid ' + c.line + ';border-radius:8px;box-shadow:0 10px 28px rgba(0,0,0,0.4)',
-      ctxItems: (kind === 'env' && id !== 'local' ? ITEMS.env.concat(ITEMS.envRemovable) : kind === 'tab' && byId[id].status === 'exited' ? ITEMS.deadTab : ITEMS[kind]).map((it, i) => it ? { isItem: true, isSep: false, label: it[0], key: it[1], hasIcon: AGENTS && kind !== 'tab', iconless: !it[3],
+      ctxItems: (kind === 'env' && id !== 'local' ? ITEMS.env.concat(ITEMS.envRemovable) : kind === 'tab' && byId[id].status === 'exited' ? ITEMS.deadTab : kind === 'tab' && byId[id].kind === 'browser' ? ITEMS.webTab : kind === 'tab' && byId[id].kind === 'term' && !byId[id].runsClaude ? ITEMS.termTab : ITEMS[kind]).map((it, i) => it ? { isItem: true, isSep: false, label: it[0], key: it[1], hasIcon: AGENTS && kind !== 'tab', iconless: !it[3],
         ...glyph(it[3] || 'none'),
         style: 'display:flex;align-items:center;gap:10px;width:100%;height:28px;padding:0 10px;border:0;border-radius:5px;font:inherit;font-size:13px;text-align:left;cursor:pointer;background:' + (i === 0 ? c.sel : 'transparent') + ';color:' + (it[2] ? c.danger : c.text) } : { isItem: false, isSep: true })
     });
@@ -249,11 +290,11 @@ class Component extends DCLogic {
       const path = pathOf[t.id] || [];
       return Object.assign({}, t, {
         // Rename works the same for every kind: in place (F2, double-click, the menu). For Claude it is sent as
-        // /rename and the name comes back from the session; Codex and terminal names are kept by agent-mux.
-        name: t.id, renaming: this.props.renameTab === t.id, notRenaming: this.props.renameTab !== t.id, newName: t.id, startup: !!t.startup, twoLine: twoLine, env: envOf[t.id],
+        // /rename and the name comes back from the session; terminal and browser names are kept by agent-mux.
+        name: t.label || t.id, renaming: this.props.renameTab === t.id, notRenaming: this.props.renameTab !== t.id, newName: t.id, startup: !!t.startup, twoLine: twoLine, env: envOf[t.id],
         ...glyph(t.kind, t),
         nameStyle: 'flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:' + (bold ? '600' : '400') + ';color:' + (t.status === 'exited' ? c.exitedText : c.text),
-        crumb: [envOf[t.id]].concat(path).join(' / ') + '  ·  ' + t.cwd + '  ·  ' + t.branch,
+        where: [envOf[t.id]].concat(path).join(' / '), crumb: [envOf[t.id]].concat(path).join(' / ') + '  ·  ' + (t.url || t.cwd + '  ·  ' + t.branch) + (t.runsClaude ? '  ·  claude in a terminal' : ''),
         select: () => this.setState({ active: t.id })
       });
     };
@@ -301,7 +342,13 @@ class Component extends DCLogic {
     const cur = dec(byId[activeId] || byId['billing-fix']);
     const T = (t, col) => ({ isText: true, isBox: false, isPrompt: false, t: t, style: 'white-space:pre-wrap;color:' + (col || c.termText) });
     let lines;
-    if (cur.id === 'billing-fix') lines = [
+    if (cur.kind === 'term' && !cur.runsClaude) lines = [
+      T('~/infra/terraform main $ terraform plan -out plan.bin', c.termStrong), T(' '),
+      T('Refreshing state... [id=vpc-0a91c3]', c.termDim), T('Refreshing state... [id=sg-04e2b1]', c.termDim), T(' '),
+      T('Plan: 2 to add, 1 to change, 0 to destroy.'), T(' '),
+      T(cur.status === 'exited' ? '[exited] Press Enter to start the shell again.' : '~/infra/terraform main $ ', cur.status === 'exited' ? c.needs : c.termStrong)
+    ];
+    else if (cur.id === 'billing-fix') lines = [
       T('> fix the rounding on multi-currency invoices, totals are off by a cent', c.termDim), T(' '),
       T('● Read(internal/invoice/total.go)', c.termStrong), T('● Read(internal/invoice/total_test.go)', c.termStrong), T(' '),
       T('  The total is summed in float64 and rounded once. The ledger rounds per line,'), T('  so I will switch to integer minor units and round each line.'), T(' '),
@@ -321,11 +368,21 @@ class Component extends DCLogic {
       T('  Done. The new keys are documented under Configuration, with defaults.'),
       { isText: false, isBox: false, isPrompt: true }
     ];
+    const sideW = this.props.resizing ? 312 : 260;
     const plusOpen = s.plus !== undefined ? s.plus : !!this.props.plusMenu;
-    const plusItems = [['New Claude', '⌥N', 'claude'], ['New Codex', '', 'codex'], ['New terminal', '', 'term']].map((it, i) => Object.assign({ label: it[0], key: it[1],
+    const PLUS = [['New Claude', '⌥N', 'claude'], ['New terminal', KEYS.term, 'term'], ['New browser tab', KEYS.browser, 'browser']].concat([['New group', '⇧⌥N', 'none', true]]);
+    const plusItems = PLUS.map((it, i) => Object.assign({ label: it[0], key: it[1], sepAbove: !!it[3], href: it[3] ? 'NewGroup.dc.html' : 'NewTab.dc.html',
       style: 'display:flex;align-items:center;gap:10px;height:28px;padding:0 10px;border-radius:5px;font-size:13px;text-decoration:none;color:' + c.text + ';background:' + (i === 0 ? c.sel : 'transparent') }, glyph(it[2])));
+    const isWeb = cur.kind === 'browser';
+    const web = { bg: this.props.theme === 'light' ? '#FFFFFF' : '#14161B', line: this.props.theme === 'light' ? '#E3E6EB' : '#262A32', text: this.props.theme === 'light' ? '#1D2129' : '#E6E8EC', muted: this.props.theme === 'light' ? '#626A7A' : '#8A92A2',
+      rows: [['INV-2041', 'Acme GmbH', '€1,240.00'], ['INV-2042', 'Northwind', '$860.50'], ['INV-2043', 'Globex', '£2,015.10'], ['INV-2044', 'Initech', '$99.99'], ['INV-2045', 'Umbrella', '€430.00'], ['INV-2046', 'Hooli', '$5,120.00']].map((x) => ({ a: x[0], b: x[1], c: x[2] })) };
     return {
-      c: c, rows: rows, cur: cur, lines: lines,
+      c: c, rows: rows, cur: cur, lines: lines, isWeb: isWeb, isTerm: !isWeb, web: web,
+      // The sidebar keeps the width the user dragged it to (260 px to start, 200–480); content never widens it.
+      asideFlex: '0 0 ' + sideW + 'px; width: ' + sideW + 'px; min-width: 0', resizing: !!this.props.resizing, sideW: sideW,
+      handleLine: 'position:absolute;top:0;bottom:0;left:2px;width:2px;background:' + (this.props.resizing ? c.accent : 'transparent'),
+      plainHead: !isWeb, webHead: isWeb, showBar: isWeb && cur.status === 'working',
+      loading: cur.status === 'working', loaded: cur.status !== 'working', reloadLabel: cur.status === 'working' ? 'Stop' : 'Reload',
       plusOpen: plusOpen, plusItems: plusItems, togglePlus: () => this.setState({ plus: !plusOpen }), plusBg: plusOpen ? c.sel : 'transparent'
     };
   }

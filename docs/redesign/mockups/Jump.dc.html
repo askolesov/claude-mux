@@ -63,29 +63,26 @@ class Component extends DCLogic {
     const sel = s.sel || 'billing-fix';
     const COL = { working: '#7AA2F7', ready: '#4FD18B', idle: '#8A92A2', needs: '#F5B14C', exited: '#6B7383' };
     const HALO = { ready: 'rgba(79,209,139,0.25)', needs: 'rgba(245,177,76,0.25)' };
-    // The same shapes as the sidebar: Claude a rectangle with eyes, Codex a circle, a terminal a triangle.
+    // The same shapes as the sidebar: Claude a circle; a terminal and a browser are Material Symbols “terminal” and “public” (rounded, filled). Exited stays filled, dim.
     const SHAPES = {
-      claude: 'M3.9 3.6h6.2a1.7 1.7 0 0 1 1.7 1.7v3.4a1.7 1.7 0 0 1-1.7 1.7H3.9a1.7 1.7 0 0 1-1.7-1.7V5.3a1.7 1.7 0 0 1 1.7-1.7zM4.3 6.6a1 1 0 1 0 2 0 1 1 0 1 0-2 0zM7.7 6.6a1 1 0 1 0 2 0 1 1 0 1 0-2 0z',
-      claudeExited: 'M3.9 3.6h6.2a1.7 1.7 0 0 1 1.7 1.7v3.4a1.7 1.7 0 0 1-1.7 1.7H3.9a1.7 1.7 0 0 1-1.7-1.7V5.3a1.7 1.7 0 0 1 1.7-1.7z',
-      codex: 'M7 2.2a4.8 4.8 0 1 1 0 9.6 4.8 4.8 0 1 1 0-9.6z',
-      term: 'M4.6 2.7 11.7 7l-7.1 4.3z'
+      "claude": "M2.1 7a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0-9.8 0z",
+      "term": "M2.04 11.67 q-0.35 0 -0.61 -0.26 t-0.26 -0.61 v-7.58 q0 -0.35 0.26 -0.61 t0.61 -0.26 h9.92 q0.35 0 0.61 0.26 t0.26 0.61 v7.58 q0 0.35 -0.26 0.61 t-0.61 0.26 H2.04Zm0 -0.88 h9.92 v-6.36 H2.04 v6.36Zm3.22 -3.18 l-1.21 -1.21 q-0.13 -0.13 -0.12 -0.31 t0.14 -0.31 q0.13 -0.13 0.31 -0.13 t0.31 0.13 l1.52 1.52 q0.13 0.13 0.13 0.31 t-0.13 0.31 L4.68 9.44 q-0.13 0.13 -0.31 0.13 t-0.31 -0.13 q-0.13 -0.13 -0.13 -0.31 t0.13 -0.31 l1.2 -1.21Zm2.32 2.19 q-0.19 0 -0.31 -0.12 T7.15 9.36 q0 -0.19 0.12 -0.31 T7.58 8.93 h2.33 q0.19 0 0.31 0.12 T10.35 9.36 q0 0.19 -0.12 0.31 T9.92 9.8 H7.58Z",
+      "browser": "M4.72 12.37 Q3.66 11.91 2.87 11.13 t-1.25 -1.85 Q1.17 8.21 1.17 7 t0.46 -2.27 Q2.09 3.66 2.87 2.87 t1.85 -1.25 Q5.79 1.17 7 1.17 t2.27 0.46 Q10.34 2.09 11.13 2.87 t1.25 1.85 Q12.83 5.79 12.83 7 t-0.46 2.27 Q11.91 10.34 11.13 11.13 t-1.85 1.25 Q8.21 12.83 7 12.83 t-2.27 -0.46ZM6.37 11.94 v-1.2 q-0.51 0 -0.86 -0.38 t-0.35 -0.89 v-0.64 L2.17 5.85 q-0.07 0.29 -0.1 0.58 t-0.03 0.58 q0 1.9 1.23 3.31 T6.37 11.94Zm4.29 -1.57 q0.64 -0.7 0.97 -1.57 T11.96 7 q0 -1.55 -0.85 -2.81 T8.85 2.35 v0.26 q0 0.51 -0.35 0.89 t-0.86 0.38 h-1.27 v1.27 q0 0.25 -0.2 0.41 T5.73 5.72 h-1.21 v1.28 h3.76 q0.25 0 0.41 0.19 t0.16 0.44 v1.85 h0.63 q0.42 0 0.74 0.25 t0.44 0.64Z"
     };
     const shape = (kind, st, unread) => {
-      const color = st ? COL[st] : '#C4C9D3';
-      const exited = st === 'exited';
-      return { d: SHAPES[kind + (exited && SHAPES[kind + 'Exited'] ? 'Exited' : '')], halo: st === 'needs' ? HALO.needs : unread ? HALO.ready : 'none',
-        fill: exited ? 'none' : color, stroke: color, sw: exited ? 1.5 : kind === 'term' ? 0.8 : 0 };
+      const color = !st ? '#C4C9D3' : st === 'exited' ? '#454C5A' : COL[st];
+      return { d: SHAPES[kind], halo: st === 'needs' ? HALO.needs : unread ? HALO.ready : 'none', fill: color, stroke: color, sw: 0 };
     };
-    // name, where, kind, state, words, unread. Waiting tabs first.
+    // name, where, kind, state, words, unread. Waiting tabs first. k8s-watch is a terminal running claude.
     const TABS = [
       ['billing-fix', 'local / api', 'claude', 'needs', 'Needs you'],
-      ['release-v0.9', 'build-box', 'codex', 'needs', 'Needs you'],
-      ['invoice-export', 'local / api / payments', 'codex', 'ready', 'Done, unseen', true],
+      ['ledger-sync', 'local / api / payments', 'claude', 'ready', 'Done, unseen', true],
       ['terraform-plan', 'local / infra', 'term', 'ready', 'Done, unseen', true],
       ['rpc-gateway', 'local / api', 'claude', 'working', 'Working'],
-      ['ledger-sync', 'local / api / payments', 'codex', 'working', 'Working'],
-      ['k8s-watch', 'local / infra', 'term', 'working', 'Running'],
-      ['docs-site', 'local', 'term', 'idle', 'Idle'],
+      ['k8s-watch', 'local / infra · claude in a terminal', 'claude', 'working', 'Working'],
+      ['release-v0.9', 'build-box', 'claude', 'working', 'Working'],
+      ['localhost:3000', 'local / api / payments', 'browser', 'working', 'Loading'],
+      ['docs preview', 'local', 'browser', 'idle', 'Loaded'],
       ['flaky-tests', 'build-box', 'term', 'exited', 'Exited']
     ];
     const row = (id) => 'display:flex;align-items:center;gap:10px;width:100%;height:38px;padding:0 10px;border:0;border-radius:6px;cursor:pointer;font:inherit;font-size:13px;color:#E6E8EC;text-align:left;background:' + (sel === id ? '#232B3D' : 'transparent');
@@ -94,10 +91,10 @@ class Component extends DCLogic {
       statusStyle: 'font-size:11px;font-weight:600;color:' + (t[3] === 'exited' ? '#8A92A2' : COL[t[3]]),
       rowStyle: row(t[0]), hover: () => this.setState({ sel: t[0] })
     }, shape(t[2], t[3], t[5])));
-    const ACT = [['New Claude', '⌥N', 'claude'], ['New Codex', '', 'codex'], ['New terminal', '', 'term'], ['New group', '⇧⌥N'], ['New window', '⌘N'], ['Tab settings', '⌘I'], ['Settings', '⌘,']];
+    const ACT = [['New Claude', '⌥N', 'claude'], ['New terminal', '⌥T', 'term'], ['New browser tab', '⌥B', 'browser'], ['New group', '⇧⌥N'], ['New window', '⌘N'], ['Tab settings', '⌘I'], ['Settings', '⌘,']];
     const actions = ACT.filter((a) => !ql || a[0].toLowerCase().indexOf(ql) >= 0).map((a) => Object.assign({
       label: a[0], key: a[1], rowStyle: row('a:' + a[0]), hover: () => this.setState({ sel: 'a:' + a[0] }), iconShow: a[2] ? '' : 'display:none'
-    }, shape(a[2] || 'codex')));
+    }, shape(a[2] || 'claude')));
     return { q: q, onQ: (e) => this.setState({ q: e.target.value }), tabs: tabs, actions: actions };
   }
 }

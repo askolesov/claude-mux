@@ -31,12 +31,20 @@ body{margin:0}
 <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #C4C9D3">Name
 <input placeholder="{{namePh}}" style="height: 34px; padding: 0 10px; border: 1px solid #3A4A6B; border-radius: 6px; background: #0F1115; color: #E6E8EC; font: inherit; font-size: 13px; outline: none">
 </label>
+<sc-if value="{{isWeb}}" hint-placeholder-val="{{ false }}">
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #C4C9D3">Address
+<input value="{{url}}" onChange="{{onUrl}}" placeholder="http://localhost:3000" style="height: 34px; padding: 0 10px; border: 1px solid #2B313C; border-radius: 6px; background: #0F1115; color: #E6E8EC; font-family: 'JetBrains Mono', monospace; font-size: 12px; outline: none">
+<span style="color: #8A92A2">Opened from this environment, so localhost is its localhost.</span>
+</label>
+</sc-if>
+<sc-if value="{{hasDir}}" hint-placeholder-val="{{ true }}">
 <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #C4C9D3">Directory
 <span style="display: flex; gap: 6px">
 <input value="{{dir}}" onChange="{{onDir}}" style="flex: 1; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid #2B313C; border-radius: 6px; background: #0F1115; color: #E6E8EC; font-family: 'JetBrains Mono', monospace; font-size: 12px; outline: none">
 <button type="button" aria-label="Choose folder" title="Choose folder" style="width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid #2B313C; border-radius: 6px; background: #1B1F26; color: #C4C9D3; cursor: pointer"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5h6l2 2h10V19H3z"></path></svg></button>
 </span>
 </label>
+</sc-if>
 </div>
 
 <sc-if value="{{isAgent}}" hint-placeholder-val="{{ true }}">
@@ -70,30 +78,31 @@ body{margin:0}
 <div style="display: flex; align-items: center; gap: 8px; padding: 16px 20px; border-top: 1px solid #252A33; margin-top: 4px">
 <span style="flex: 1; font-size: 12px; color: #8A92A2">{{footNote}}</span>
 <a href="Main.dc.html" style="display: grid; place-items: center; height: 32px; padding: 0 14px; border-radius: 6px; border: 1px solid #2B313C; color: #E6E8EC; text-decoration: none; box-sizing: border-box">Cancel</a>
-<a href="Main.dc.html" style="display: grid; place-items: center; height: 32px; padding: 0 16px; border-radius: 6px; background: #7AA2F7; color: #0F1115; font-weight: 600; text-decoration: none">Start</a>
+<a href="Main.dc.html" style="display: grid; place-items: center; height: 32px; padding: 0 16px; border-radius: 6px; background: #7AA2F7; color: #0F1115; font-weight: 600; text-decoration: none">{{startLabel}}</a>
 </div>
 </form>
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+<script type="text/x-dc" data-dc-script data-props='{"kind":{"editor":"enum","options":["claude","term","browser"],"default":"claude"},"$preview":{"width":1440,"height":900}}'>
 class Component extends DCLogic {
   renderVals() {
     const s = this.state || {};
     // What runs in the tab. The menu that opened this picks it; it can still be changed here.
-    const kind = s.kind || 'claude';
+    const kind = s.kind || this.props.kind || 'claude';
     const KINDS = [
-      ['claude', 'Claude', 'M3.9 3.6h6.2a1.7 1.7 0 0 1 1.7 1.7v3.4a1.7 1.7 0 0 1-1.7 1.7H3.9a1.7 1.7 0 0 1-1.7-1.7V5.3a1.7 1.7 0 0 1 1.7-1.7zM4.3 6.6a1 1 0 1 0 2 0 1 1 0 1 0-2 0zM7.7 6.6a1 1 0 1 0 2 0 1 1 0 1 0-2 0z', 0],
-      ['codex', 'Codex', 'M7 2.2a4.8 4.8 0 1 1 0 9.6 4.8 4.8 0 1 1 0-9.6z', 0],
-      ['term', 'Terminal', 'M4.6 2.7 11.7 7l-7.1 4.3z', 0.8]
+      ['claude', 'Claude', 'M2.1 7a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0-9.8 0z', 0],
+      ['term', 'Terminal', 'M2.04 11.67 q-0.35 0 -0.61 -0.26 t-0.26 -0.61 v-7.58 q0 -0.35 0.26 -0.61 t0.61 -0.26 h9.92 q0.35 0 0.61 0.26 t0.26 0.61 v7.58 q0 0.35 -0.26 0.61 t-0.61 0.26 H2.04Zm0 -0.88 h9.92 v-6.36 H2.04 v6.36Zm3.22 -3.18 l-1.21 -1.21 q-0.13 -0.13 -0.12 -0.31 t0.14 -0.31 q0.13 -0.13 0.31 -0.13 t0.31 0.13 l1.52 1.52 q0.13 0.13 0.13 0.31 t-0.13 0.31 L4.68 9.44 q-0.13 0.13 -0.31 0.13 t-0.31 -0.13 q-0.13 -0.13 -0.13 -0.31 t0.13 -0.31 l1.2 -1.21Zm2.32 2.19 q-0.19 0 -0.31 -0.12 T7.15 9.36 q0 -0.19 0.12 -0.31 T7.58 8.93 h2.33 q0.19 0 0.31 0.12 T10.35 9.36 q0 0.19 -0.12 0.31 T9.92 9.8 H7.58Z', 0],
+      ['browser', 'Browser', 'M4.72 12.37 Q3.66 11.91 2.87 11.13 t-1.25 -1.85 Q1.17 8.21 1.17 7 t0.46 -2.27 Q2.09 3.66 2.87 2.87 t1.85 -1.25 Q5.79 1.17 7 1.17 t2.27 0.46 Q10.34 2.09 11.13 2.87 t1.25 1.85 Q12.83 5.79 12.83 7 t-0.46 2.27 Q11.91 10.34 11.13 11.13 t-1.85 1.25 Q8.21 12.83 7 12.83 t-2.27 -0.46ZM6.37 11.94 v-1.2 q-0.51 0 -0.86 -0.38 t-0.35 -0.89 v-0.64 L2.17 5.85 q-0.07 0.29 -0.1 0.58 t-0.03 0.58 q0 1.9 1.23 3.31 T6.37 11.94Zm4.29 -1.57 q0.64 -0.7 0.97 -1.57 T11.96 7 q0 -1.55 -0.85 -2.81 T8.85 2.35 v0.26 q0 0.51 -0.35 0.89 t-0.86 0.38 h-1.27 v1.27 q0 0.25 -0.2 0.41 T5.73 5.72 h-1.21 v1.28 h3.76 q0.25 0 0.41 0.19 t0.16 0.44 v1.85 h0.63 q0.42 0 0.74 0.25 t0.44 0.64Z', 0]
     ];
     const label = KINDS.filter((k) => k[0] === kind)[0][1];
-    // Each agent offers its own two common flags; a terminal has no options.
-    const FLAGS = kind === 'codex' ? ['--full-auto', '--search'] : ['--dangerously-skip-permissions', '--chrome'];
-    const SHORT = { '--dangerously-skip-permissions': 'skip permissions', '--chrome': 'chrome', '--full-auto': 'full auto', '--search': 'web search' };
+    // Claude's two common flags; a terminal and a browser tab have no options.
+    const FLAGS = ['--dangerously-skip-permissions', '--chrome'];
+    const SHORT = { '--dangerously-skip-permissions': 'skip permissions', '--chrome': 'chrome' };
+    const url = s.url !== undefined ? s.url : 'http://localhost:3000';
     const dir = s.dir !== undefined ? s.dir : '~/src/ledger';
     const args = s.args !== undefined ? s.args : '';
-    const ck = s.ck || { '--dangerously-skip-permissions': true, '--chrome': true, '--full-auto': true, '--search': false };
+    const ck = s.ck || { '--dangerously-skip-permissions': true, '--chrome': true };
     const startup = !!s.startup;
     const argsOpen = !!s.argsOpen;
     const words = args.trim().split(/\s+/);
@@ -104,10 +113,13 @@ class Component extends DCLogic {
       track: 'flex:none;width:32px;height:18px;padding:2px;border-radius:999px;box-sizing:border-box;display:flex;justify-content:' + (v ? 'flex-end' : 'flex-start') + ';background:' + (v ? '#7AA2F7' : '#3A4150'),
       knob: 'width:14px;height:14px;border-radius:50%;background:' + (v ? '#0F1115' : '#C4C9D3')
     });
-    const base = dir.replace(/\/+$/, '').split('/').pop() || 'new-tab';
+    const base = kind === 'browser' ? url.replace(/^https?:\/\//, '').split('/')[0] : dir.replace(/\/+$/, '').split('/').pop() || 'new-tab';
     return {
-      title: 'New ' + (kind === 'term' ? 'terminal' : label), isAgent: kind !== 'term',
-      footNote: kind === 'term' ? 'Opens your default shell' : 'Same options as your last ' + label + ' tab',
+      title: kind === 'claude' ? 'New Claude' : kind === 'term' ? 'New terminal' : 'New browser tab',
+      isAgent: kind === 'claude', isWeb: kind === 'browser', hasDir: kind !== 'browser',
+      footNote: kind === 'term' ? 'Opens your default shell' : kind === 'browser' ? '' : 'Same options as your last Claude tab',
+      startLabel: kind === 'browser' ? 'Open' : 'Start',
+      url: url, onUrl: (e) => this.setState({ url: e.target.value }),
       kinds: KINDS.map((k) => ({ label: k[1], d: k[2], sw: k[3], on: kind === k[0], pick: () => this.setState({ kind: k[0] }),
         style: 'display:flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:0;border-radius:5px;font:inherit;font-size:12px;cursor:pointer;background:' + (kind === k[0] ? '#2B3242' : 'transparent') + ';color:' + (kind === k[0] ? '#E6E8EC' : '#9098A8') })),
       dir: dir, onDir: (e) => this.setState({ dir: e.target.value }),
