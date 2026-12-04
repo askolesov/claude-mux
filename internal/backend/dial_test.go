@@ -15,7 +15,7 @@ func TestDialPipesBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer echo.Close()
+	defer func() { _ = echo.Close() }()
 	go func() {
 		c, err := echo.Accept()
 		if err == nil {
@@ -29,13 +29,17 @@ func TestDialPipesBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	// The request and the first bytes in one write: the backend must keep them.
 	_, _ = io.WriteString(conn, "GET /api/dial?addr="+echo.Addr().String()+" HTTP/1.1\r\nHost: x\r\n\r\nping")
 	r := bufio.NewReader(conn)
 	res, err := http.ReadResponse(r, nil)
-	if err != nil || res.StatusCode != http.StatusSwitchingProtocols {
-		t.Fatalf("%v %v", res, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status %d", res.StatusCode)
 	}
 	got := make([]byte, 4)
 	if _, err := io.ReadFull(r, got); err != nil || string(got) != "ping" {
@@ -50,6 +54,7 @@ func TestDialRefusesBadAddr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("status %d", res.StatusCode)
 	}

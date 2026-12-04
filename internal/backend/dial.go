@@ -39,7 +39,7 @@ func (h *Handler) dial(c *gin.Context) {
 	// What the hub sent after its request, before the 101, is the page's.
 	var from io.Reader = conn
 	if n := buf.Reader.Buffered(); n > 0 {
-		head, _ := buf.Reader.Peek(n)
+		head, _ := buf.Peek(n)
 		from = io.MultiReader(bytes.NewReader(append([]byte(nil), head...)), conn)
 	}
 	pipe(conn, from, target)
