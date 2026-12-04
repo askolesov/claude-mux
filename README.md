@@ -105,10 +105,11 @@ back.
     (⌘[), forward (⌘]), reload (⌘R), the address and Open in your
     default browser are on the line above the page.
 - **claude typed in a terminal tab** makes the tab Claude's while it runs:
-  its glyph, states, notifications and name. claude-mux didn't start that
-  claude, so it does what it can: the terminal carries the tab's hooks
-  (through a small `claude` wrapper first on its PATH), and without them
-  the tab is working while claude prints and ready when it is quiet.
+  its glyph and states, working while claude prints and ready when it is
+  quiet. The terminal runs your `$SHELL` untouched; it only carries the
+  tab's hooks file as `$CLAUDE_MUX_HOOKS`, so `claude --settings
+  "$CLAUDE_MUX_HOOKS"` (or an alias of yours) gives the tab claude's real
+  states, its name and its notifications.
 - **The glyph**: its shape is what runs (Claude a circle, a terminal and a
   browser tab their icons), its colour how it is:
   - blue: working (a terminal: a command is running; a page: loading)
@@ -130,7 +131,7 @@ back.
 - **Renaming** a tab: F2, a double-click, Rename, or its name in Tab
   settings. A Claude tab's new name goes to claude as `/rename` once it is
   ready for a prompt (anything half-typed in its prompt is cleared), and
-  so does a terminal's while a claude typed there has its hooks; claude's
+  so does a terminal's while a claude typed there sends its hooks; claude's
   own name for the session comes back to the tab.
 - **Right-click** any row for what it can do. A tab: Tab settings, Rename,
   Duplicate, Move to…, then Restart (Restart shell; for a browser tab

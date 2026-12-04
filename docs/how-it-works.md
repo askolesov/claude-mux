@@ -326,23 +326,17 @@ the shell's folder, so a new shell starts there.
 
 When the foreground is a claude (the native binary or the npm package's
 `cli.js`), the tab shows Claude's glyph and states until the shell is back
-(`inshell.go`). claude-mux didn't start it, so it is best effort:
+(`inshell.go`). claude-mux didn't start it and changes nothing about how
+the shell or claude start: no wrapper on the PATH, no startup files. Best
+effort:
 
-- Every terminal's environment has the tab's `CLAUDE_MUX_HOOK`, the hooks
-  file (`CLAUDE_MUX_HOOKS`) and `<state>/shim` first on its `PATH`. The
-  shim's `claude` takes itself off the PATH and runs the real one with
-  `--settings <hooks file>`, so a claude typed there sends the tab its
-  hooks: Claude's statuses, its session id, `/rename`, and its name back
-  from `claude agents`.
-- A login shell's profile may put folders before the shim (macOS
-  `path_helper`, an rc file adding `~/.local/bin`). For zsh the terminal
-  starts with `ZDOTDIR=<state>/zsh`, whose files read the user's own
-  (from their `ZDOTDIR` or home, following a user file that moves it) and
-  then put the shim first again and give zsh its `ZDOTDIR` back, as
-  editors' shell integrations do. Bash and fish get the shim only.
-- Without hooks (claude asks to trust a new folder before it runs any;
-  the shim wasn't first), the tab is working while claude prints and
-  ready after 2 s of quiet.
+- Every terminal's environment has the tab's `CLAUDE_MUX_ID`,
+  `CLAUDE_MUX_HOOK` and the hooks file as `CLAUDE_MUX_HOOKS`. A claude
+  started with `--settings "$CLAUDE_MUX_HOOKS"` (by hand, or an alias of
+  the user's) sends the tab its hooks: Claude's statuses, its session id,
+  `/rename`, and its name back from `claude agents`.
+- Without hooks the tab is working while claude prints and ready after
+  2 s of quiet.
 
 ## Browser tabs
 

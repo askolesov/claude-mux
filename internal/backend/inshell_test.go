@@ -1,9 +1,6 @@
 package backend
 
 import (
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +13,7 @@ func TestIsClaude(t *testing.T) {
 	}{
 		{[]string{"claude"}, true},
 		{[]string{"/Users/a/.local/bin/claude", "--resume"}, true},
-		{[]string{"/bin/sh", "/s/shim/claude", "-c"}, true},
+		{[]string{"/bin/sh", "/home/a/bin/claude", "-c"}, true},
 		{[]string{"node", "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js"}, true},
 		{[]string{"vim", "claude"}, false}, // only the program or its script
 		{[]string{"make", "test", "claude"}, false},
@@ -57,30 +54,15 @@ func TestClaudeInTerminalHooksWin(t *testing.T) {
 	}
 }
 
-func TestWriteShell(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no shim on Windows")
-	}
-	dir := t.TempDir()
-	shim, zdot := writeShell(dir)
-	if shim == "" || zdot == "" {
-		t.Fatal("not written")
-	}
-	if st, err := os.Stat(filepath.Join(shim, "claude")); err != nil || st.Mode()&0o100 == 0 {
-		t.Errorf("shim claude: %v %v", st, err)
-	}
-	rc, _ := os.ReadFile(filepath.Join(zdot, ".zlogin"))
-	if !strings.Contains(string(rc), `source "$ZDOTDIR/.zlogin"`) || !strings.Contains(string(rc), "CLAUDE_MUX_SHIM") {
-		t.Errorf(".zlogin: %s", rc)
-	}
-	m := &Manager{hookURL: "http://h", hooksFile: "/s/hooks.json", shim: shim, zdot: zdot}
-	env := strings.Join(m.terminalEnv("t1", "/bin/zsh"), "\n")
-	for _, want := range []string{"CLAUDE_MUX_HOOK=http://h/t1", "CLAUDE_MUX_HOOKS=/s/hooks.json", "PATH=" + shim + ":", "ZDOTDIR=" + zdot} {
+func TestTerminalEnv(t *testing.T) {
+	m := &Manager{hookURL: "http://h", hooksFile: "/s/hooks.json"}
+	env := strings.Join(m.terminalEnv("t1"), "\n")
+	for _, want := range []string{"CLAUDE_MUX_ID=t1", "CLAUDE_MUX_HOOK=http://h/t1", "CLAUDE_MUX_HOOKS=/s/hooks.json"} {
 		if !strings.Contains(env, want) {
 			t.Errorf("no %s in %s", want, env)
 		}
 	}
-	if strings.Contains(strings.Join(m.terminalEnv("t1", "/bin/bash"), "\n"), "ZDOTDIR") {
-		t.Error("bash got ZDOTDIR")
+	if strings.Contains(env, "PATH") || strings.Contains(env, "ZDOTDIR") {
+		t.Errorf("the shell's own setup changed: %s", env)
 	}
 }
