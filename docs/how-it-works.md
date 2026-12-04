@@ -556,6 +556,13 @@ notification per version. Development builds never check.
    app). It resumes every tab, and each environment gets the new version's
    backend when it connects.
 
+**What's new**: an update notes in `hub.json` which version it came from
+(`update.updated`). The first window on the new version shows that
+version's highlights from `internal/hub/whatsnew.json`, which ships inside
+the build (newest first; a release adds its entry under its tag), and
+tells the hub it was seen, so no other window shows it again. A fresh
+install and going back show nothing; Settings › Updates opens it again.
+
 **Going back** (Settings › Updates):
 
 - Before installing, an update copies the running version to

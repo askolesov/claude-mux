@@ -58,6 +58,16 @@ type updateState struct {
 	// Installed is when each version was installed by an update or by
 	// going back (keep.go), for Settings › Updates.
 	Installed map[string]time.Time `json:"installed,omitempty"`
+	// Updated is the last update installed, for What's new: shown once,
+	// the first time a window opens on the new version (whatsnew.go).
+	Updated *updated `json:"updated,omitempty"`
+}
+
+type updated struct {
+	From string    `json:"from"`
+	To   string    `json:"to"`
+	At   time.Time `json:"at"`
+	Seen bool      `json:"seen,omitempty"`
 }
 
 // store keeps hub.json, written whole on every change.

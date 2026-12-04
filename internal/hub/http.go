@@ -46,6 +46,7 @@ func (h *Hub) Handler() http.Handler {
 	hub.POST("/update/check", hh.checkUpdate)
 	hub.POST("/update/apply", hh.applyUpdate)
 	hub.POST("/update/back", hh.goBack)
+	hub.POST("/update/seen", hh.seenWhatsNew)
 	hub.POST("/browse", hh.browse)
 
 	r.Any("/env/:name/*path", hh.toEnv)
@@ -177,6 +178,12 @@ func (hh handler) goBack(c *gin.Context) {
 	}
 	out := stream.NewLines(c)
 	out.End(hh.hub.updates.GoBack(req.Version, func(step string) { out.Send(gin.H{"step": step}) }))
+}
+
+// seenWhatsNew notes that What's new was shown, so no window shows it again.
+func (hh handler) seenWhatsNew(c *gin.Context) {
+	hh.hub.updates.SeenWhatsNew()
+	respond(c, nil, nil)
 }
 
 // browse answers where a browser tab shows an address of its environment:

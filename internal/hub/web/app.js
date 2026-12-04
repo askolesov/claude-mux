@@ -1006,6 +1006,7 @@ function streamHub() {
     hubStateDir = hub.stateDir || "";
     envs = hub.envs || [];
     update = hub.update;
+    setTimeout(maybeWhatsNew, 0);
     if (!saving) {
       hubSettings = hub.settings;
       const saved = hub.settings?.page || oldPageSettings();
@@ -1471,6 +1472,50 @@ async function applyUpdate() {
 }
 $("updatebar").addEventListener("click", (e) => { if (e.target.closest("[data-up=apply]")) applyUpdate(); });
 
+// ---------- what's new ----------
+// After an update, the first window on the new version shows its
+// highlights once; Settings › Updates opens them again. The notes ship
+// inside the build (internal/hub/whatsnew.json).
+const NEWS_ICONS = { browser: SHAPES.browser, term: SHAPES.terminal, claude: SHAPES.claude, bolt: "M7.9 1.2 L3 7.8 H6.4 L5.8 12.8 L11 5.9 H7.5 Z" };
+let newsShown = false; // this window asked already
+function showWhatsNew(after) {
+  const u = update || {};
+  const n = u.whatsNew;
+  if (!n) return;
+  $("nIcon").innerHTML = markSvg(40);
+  $("nTitle").textContent = `What's new in ${n.version.replace(/^v/, "")}`;
+  $("nMeta").textContent = after && u.updatedFrom ? `Updated from ${u.updatedFrom.replace(/^v/, "")} ${dayAndTime(u.updatedAt)} · your tabs kept running` : `claude-mux ${hubVersion}`;
+  $("nBody").innerHTML = n.highlights.slice(0, 3).map((h) => `<div class="hl"><span class="ic"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path fill-rule="evenodd" d="${NEWS_ICONS[h.icon] || NEWS_ICONS.bolt}" fill="var(--accent)"/></svg></span>
+    <span><b>${esc(h.title)}</b><span class="t">${esc(h.text)}</span></span></div>`).join("") + (n.more ? `<div class="more">${esc(n.more)}</div>` : "");
+  const back = after && (u.kept || []).some((k) => k.version === u.updatedFrom) ? u.updatedFrom : "";
+  $("nBack").hidden = !back;
+  $("nBack").innerHTML = back ? `Something broke? <b>Go back to ${esc(back.replace(/^v/, ""))}</b>` : "";
+  $("nBack").dataset.v = back;
+  $("newsDlg").dataset.after = after ? "1" : "";
+  if (!$("newsDlg").open) $("newsDlg").showModal();
+  $("nOk").focus();
+}
+// Once per update: whichever window shows it tells the hub, so the others don't.
+function maybeWhatsNew() {
+  if (newsShown || !update?.showWhatsNew || document.querySelector("dialog[open]")) return;
+  newsShown = true;
+  showWhatsNew(true);
+}
+$("newsDlg").addEventListener("close", () => {
+  if ($("newsDlg").dataset.after) request("POST", "/hub/update/seen").catch(() => {});
+  terms.get(selected)?.term.focus();
+});
+$("nOk").onclick = () => $("newsDlg").close();
+$("nX").onclick = () => $("newsDlg").close();
+$("nAll").onclick = () => openLink(`https://github.com/askolesov/claude-mux/releases/tag/${update?.whatsNew?.version || hubVersion}`);
+$("nBack").onclick = () => {
+  const v = $("nBack").dataset.v;
+  $("newsDlg").close();
+  openSettings("updates");
+  goingBack = v;
+  renderSettings();
+};
+
 // goBack restarts claude-mux on an earlier version it kept.
 async function goBack(version) {
   let result = { error: "the connection to the hub broke" };
@@ -1565,7 +1610,7 @@ function renderUpdates() {
       <div class="uphead"><div><div class="upname">claude-mux ${esc(hubVersion)}</div><div class="quiet">${title}</div></div><span class="fill"></span>
         ${u.latest && !u.updating ? `<button type="button" class="btn small primary" id="sApply" title="Restarts claude-mux; every tab resumes">Update to ${esc(u.latest)}</button>` : ""}</div>
       ${notes}
-      <div class="checked">${checked}${now}</div>
+      <div class="checked">${checked}${now}${u.whatsNew && !u.latest ? ` · <button type="button" class="link" id="sNews">What's new in ${esc(hubVersion.replace(/^v/, ""))}</button>` : ""}</div>
     </div>
     ${swRow("Check for updates automatically", !!s.checkUpdates, `id="sCheck"`)}
     ${sRow("How often", `<div class="seg ${s.checkUpdates ? "" : "off"}" role="radiogroup" aria-label="How often">${[[1, "Daily"], [7, "Weekly"]].map(([d, l]) => `<button type="button" role="radio" data-days="${d}" aria-checked="${(days >= 7 ? 7 : 1) === d}" ${s.checkUpdates ? "" : "disabled"}>${l}</button>`).join("")}</div>`)}
@@ -1601,6 +1646,7 @@ $("sBody").addEventListener("click", async (e) => {
   const days = t.closest("[data-days]");
   if (days) { saveSettings({ everyDays: Number(days.dataset.days) }); renderSettings(); return; }
   if (t.closest("#sNotes")) { openLink(update.notesUrl); return; }
+  if (t.closest("#sNews")) { $("setDlg").close(); showWhatsNew(false); return; }
   if (t.closest("#sBack")) { goingBack = $("sBackTo").value; renderSettings(); return; }
   if (t.closest("#sBackNo")) { goingBack = null; renderSettings(); return; }
   if (t.closest("#sBackYes")) { const v = goingBack; goingBack = null; $("setDlg").close(); goBack(v); }

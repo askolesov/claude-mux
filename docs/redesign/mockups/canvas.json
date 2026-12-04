@@ -231,6 +231,15 @@
       "title": "Settings · going back to an earlier version",
       "expand": "fill",
       "is_interactive": true
+    },
+    "WhatsNew.dc.html": {
+      "x": 4560,
+      "y": 3780,
+      "w": 1440,
+      "h": 900,
+      "title": "What's new, after an update",
+      "expand": "fill",
+      "is_interactive": true
     }
   },
   "createdOnFiles": {
@@ -265,10 +274,10 @@
     },
     "rowSettings": {
       "kind": "title1",
-      "text": "Settings",
+      "text": "Settings and updates",
       "x": 0,
       "y": 3520,
-      "maxW": 4480
+      "maxW": 6000
     },
     "rowEnvs": {
       "kind": "title1",
@@ -307,6 +316,7 @@
     "Settings.dc.html",
     "SettingsUpdates.dc.html",
     "SettingsRollback.dc.html",
+    "WhatsNew.dc.html",
     "ConnectEnv.dc.html",
     "EnvSettings.dc.html",
     "MissingAgent.dc.html",

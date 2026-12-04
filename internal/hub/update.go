@@ -33,6 +33,12 @@ type UpdateView struct {
 	Step      string    `json:"step,omitempty"`  // while updating
 	Updating  bool      `json:"updating,omitempty"`
 	Kept      []Kept    `json:"kept"` // earlier versions to go back to (keep.go)
+	// What's new in this version (whatsnew.go), and whether to show it now:
+	// the first window after an update to it.
+	WhatsNew     *Notes    `json:"whatsNew,omitempty"`
+	ShowWhatsNew bool      `json:"showWhatsNew,omitempty"`
+	UpdatedFrom  string    `json:"updatedFrom,omitempty"`
+	UpdatedAt    time.Time `json:"updatedAt,omitzero"`
 }
 
 // updater checks GitHub for a newer release, every few days if the
@@ -74,8 +80,13 @@ func (u *updater) View() UpdateView {
 	kept := u.st.get()
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return UpdateView{Dev: u.dev(), Current: u.current, LastCheck: kept.Update.LastCheck, Latest: u.latest,
-		Notes: u.notes, NotesURL: u.notesURL, Error: u.err, Step: u.step, Updating: u.updating, Kept: u.kept()}
+	v := UpdateView{Dev: u.dev(), Current: u.current, LastCheck: kept.Update.LastCheck, Latest: u.latest,
+		Notes: u.notes, NotesURL: u.notesURL, Error: u.err, Step: u.step, Updating: u.updating, Kept: u.kept(),
+		WhatsNew: notesFor(u.current)}
+	if up := kept.Update.Updated; up != nil && up.To == u.current {
+		v.UpdatedFrom, v.UpdatedAt, v.ShowWhatsNew = up.From, up.At, !up.Seen && v.WhatsNew != nil
+	}
+	return v
 }
 
 // loop checks when a check is due: on start, then every hour. A check that
@@ -222,6 +233,10 @@ func (u *updater) Apply(step func(string)) error {
 		fmt.Fprintln(os.Stderr, "keeping", u.current, "to go back to:", err)
 	}
 	relaunch, err := installRelease(ver, u.dir, report)
+	if err == nil {
+		from := u.current
+		u.st.change(func(h *hubState) { h.Update.Updated = &updated{From: from, To: ver, At: time.Now()} })
+	}
 	return u.finish(ver, relaunch, err)
 }
 

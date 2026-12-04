@@ -160,7 +160,8 @@ back.
 - **Updates** (Settings › Updates): checks daily or weekly, or when you
   ask. The two versions before the current one are kept: if something
   broke after an update, Go back… restarts on one of them, with your tabs
-  as they are, and pauses automatic updates.
+  as they are, and pauses automatic updates. The first window after an
+  update shows what's new in it, once.
 - **Environments**: **Connect environment**, under the last one, adds one.
   You can add:
   - an SSH host (it must accept your key without a password prompt)

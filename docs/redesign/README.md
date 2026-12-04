@@ -352,6 +352,24 @@ out). A fixed footer: state folder and *Open log*.
 So the updater keeps the two previous builds next to the current one, and
 going back is a restart onto one of them, never a download.
 
+### What's new
+
+Mockup: `WhatsNew.dc.html`. Shown **once**, the first time the window
+opens after an update (not on a fresh install, not after going back). A
+480 px dialog over the window, in the same family:
+
+- the app icon, **What's new in 0.9.3**, and *Updated from 0.9.2 today,
+  14:32 · your tabs kept running*;
+- up to three highlights, each a small icon, a bold line and one sentence;
+- one line for the rest: *And 11 fixes, among them: …*;
+- footer: *Something broke? Go back to 0.9.2* on the left (opens Settings ›
+  Updates with the confirmation already open), *All changes* (the full
+  release notes), and **Got it**. Esc and × close it too.
+
+The same dialog opens from *All changes* in Settings › Updates for the
+installed version. Release notes ship inside the build, so it works
+offline.
+
 Environments are managed in the tree, and new tabs repeat the last one, so
 neither has settings here.
 
@@ -439,9 +457,10 @@ In the canvas's order:
 | | `TabSettings.dc.html` | Tab settings, Claude, with the restart notice | [tab-settings](screenshots/tab-settings.png) |
 | | `TabSettingsTerminal.dc.html` | Tab settings, terminal | [tab-settings-terminal](screenshots/tab-settings-terminal.png) |
 | | `TabSettingsBrowser.dc.html` | Tab settings, browser | [tab-settings-browser](screenshots/tab-settings-browser.png) |
-| Settings | `Settings.dc.html` | Settings › General | [settings](screenshots/settings.png) |
+| Settings and updates | `Settings.dc.html` | Settings › General | [settings](screenshots/settings.png) |
 | | `SettingsUpdates.dc.html` | Settings › Updates | [settings-updates](screenshots/settings-updates.png) |
 | | `SettingsRollback.dc.html` | going back to an earlier version | [settings-rollback](screenshots/settings-rollback.png) |
+| | `WhatsNew.dc.html` | what's new, after an update | [whats-new](screenshots/whats-new.png) |
 | Environments | `ConnectEnv.dc.html` | Connect environment | [connect-env](screenshots/connect-env.png) |
 | | `EnvSettings.dc.html` | Environment settings | [env-settings](screenshots/env-settings.png) |
 | | `MissingAgent.dc.html` | Claude not installed | [missing-agent](screenshots/missing-agent.png) |

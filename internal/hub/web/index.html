@@ -114,6 +114,14 @@
   </form>
 </dialog>
 
+<!-- What's new: once, the first time a window opens after an update. -->
+<dialog id="newsDlg" class="news" aria-labelledby="nTitle">
+  <div class="nhead"><span id="nIcon"></span><div class="ntitles"><h3 id="nTitle"></h3><div class="dmeta" id="nMeta"></div></div>
+    <button type="button" class="icon-btn" id="nX" aria-label="Close"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+  <div class="nbody" id="nBody"></div>
+  <div class="dfoot"><button type="button" class="link quietlink" id="nBack" hidden></button><span class="gap"></span><button type="button" class="btn" id="nAll">All changes</button><button type="button" class="btn primary" id="nOk">Got it</button></div>
+</dialog>
+
 <dialog id="msgDlg">
   <form method="dialog" id="msgForm">
     <div class="dhead"><h3 id="mTitle"></h3></div>

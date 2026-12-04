@@ -156,7 +156,8 @@ func (u *updater) GoBack(ver string, step func(string)) error {
 	report("going back to " + ver)
 	relaunch, err := u.putBack(dir)
 	if err == nil {
-		u.st.change(func(h *hubState) { h.Settings.CheckUpdates = false })
+		// Going back is no update: no What's new for it.
+		u.st.change(func(h *hubState) { h.Settings.CheckUpdates = false; h.Update.Updated = nil })
 	}
 	return u.finish(ver, relaunch, err)
 }

@@ -1,0 +1,11 @@
+[
+  {
+    "version": "v0.8.0",
+    "highlights": [
+      { "icon": "browser", "title": "Browser tabs", "text": "Open a page from any environment: on an SSH host or in a container, localhost is that machine's, so a dev server needs no port forwarding." },
+      { "icon": "claude", "title": "Claude in any terminal tab", "text": "Type claude in a terminal tab and the tab shows its states, its name and its notifications while it runs." },
+      { "icon": "term", "title": "Keys for every new tab", "text": "⌥N opens Claude, ⌥T a terminal, ⌥B a browser tab, next to the one you're in." }
+    ],
+    "more": "Also: a resizable sidebar, and going back to an earlier version from Settings › Updates."
+  }
+]
