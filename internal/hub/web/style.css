@@ -12,7 +12,7 @@
   --accent: #7AA2F7; --accent-soft: #1B2233; --accent-text: #AFC6FA; --on-accent: #0F1115; --seg-on: #2B3242;
   --working: #7AA2F7; --ready: #4FD18B; --needs: #F5B14C; --halo: rgba(245, 177, 76, .25); --ready-halo: rgba(79, 209, 139, .25);
   --needs-bg: rgba(245, 177, 76, .10); --needs-line: rgba(245, 177, 76, .35); --needs-text: #E9D4AE;
-  --exited: #6B7383; --exited-text: #8A92A2; --danger: #F38B8B; --switch-off: #3A4150; --knob-off: #C4C9D3;
+  --exited: #6B7383; --exited-fill: #454C5A; --exited-text: #8A92A2; --danger: #F38B8B; --switch-off: #3A4150; --knob-off: #C4C9D3;
   --shade: rgba(6, 7, 9, .55); --shadow: 0 24px 60px rgba(0, 0, 0, .5);
   --mono: "JetBrains Mono", "SF Mono", Menlo, monospace;
   --side: 248px;
@@ -25,7 +25,7 @@
   --accent: #2F5FD0; --accent-soft: #E8EEFB; --accent-text: #2A55BD; --on-accent: #FFFFFF; --seg-on: #FFFFFF;
   --working: #2F5FD0; --ready: #1F9D5C; --needs: #B86F0A; --halo: rgba(184, 111, 10, .2); --ready-halo: rgba(31, 157, 92, .2);
   --needs-bg: rgba(184, 111, 10, .08); --needs-line: rgba(184, 111, 10, .3); --needs-text: #6E4306;
-  --exited: #9AA1AD; --exited-text: #7A8291; --danger: #C93C3C; --switch-off: #C9CED8; --knob-off: #FFFFFF;
+  --exited: #9AA1AD; --exited-fill: #C9CED8; --exited-text: #7A8291; --danger: #C93C3C; --switch-off: #C9CED8; --knob-off: #FFFFFF;
   --shade: rgba(20, 24, 32, .28); --shadow: 0 24px 60px rgba(20, 24, 32, .18);
   color-scheme: light;
 }

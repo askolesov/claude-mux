@@ -11,8 +11,7 @@ import (
 	"time"
 )
 
-// hookEvents are the Claude Code hook events that move a session's status
-// (codexHookEvents are Codex's).
+// hookEvents are the Claude Code hook events that move a session's status.
 var hookEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop", "SessionEnd"}
 
 // writeHookSettings writes the settings file passed to every claude the
@@ -62,8 +61,8 @@ type HookPayload struct {
 }
 
 // ApplyHook moves a session's status for one hook event. The hook address
-// is inherited, so an agent the tab's own agent runs (a codex in a claude
-// tab) posts here too: once the tab has its session, events of another one
+// is inherited, so a claude the tab's own claude runs (or one typed into
+// it) posts here too: once the tab has its session, events of another one
 // are ignored. The first SessionStart after a start names the session (a
 // resumed one may come back under a new id), and so does a later one that
 // isn't a fresh start: /clear, /resume or a fork inside the tab. A nested
@@ -108,19 +107,15 @@ func (m *Manager) ApplyHook(id string, p HookPayload) error {
 // none.
 func hookStatus(kind Kind, p HookPayload) Status {
 	switch p.Event {
-	case "SessionStart", "Stop", "Interrupt":
+	case "SessionStart", "Stop":
 		return StatusReady
 	case "UserPromptSubmit", "PreToolUse", "PostToolUse":
 		return StatusWorking
-	case "PermissionRequest":
-		return StatusNeedsYou
 	case "Notification":
 		if p.NotificationType == "permission_prompt" || p.NotificationType == "elicitation_dialog" {
 			return StatusNeedsYou
 		}
 	case "SessionEnd":
-		// Codex also ends a session after 30 idle minutes, with its process
-		// still running; the process's exit says exited.
 		if kind == KindClaude {
 			return StatusExited
 		}

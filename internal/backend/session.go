@@ -10,7 +10,7 @@ type Status string
 
 const (
 	StatusStarting Status = "starting"
-	StatusIdle     Status = "idle" // a terminal at its prompt, or a codex before its first hook
+	StatusIdle     Status = "idle" // a terminal at its prompt
 	StatusWorking  Status = "working"
 	StatusReady    Status = "ready"     // waiting for the next prompt
 	StatusNeedsYou Status = "needs-you" // a permission prompt or a question
@@ -21,7 +21,7 @@ const (
 // scrollbackLimit caps the output kept for replay when a terminal connects.
 const scrollbackLimit = 1 << 20
 
-// Session is a tab: one process in a pty, claude, codex or a shell (Kind). The fields above mu are
+// Session is a tab: one process in a pty, claude or a shell (Kind). The fields above mu are
 // persisted in the state file.
 type Session struct {
 	ID             string     `json:"id"`
@@ -93,16 +93,19 @@ func (s *Session) View() SessionView {
 }
 
 // setStatus records a new status and reports whether it changed. Ending up
-// ready or needing you marks the session unseen until the page shows it.
+// ready or needing you, or a terminal's command finishing, marks the session
+// unseen until the page shows it.
 func (s *Session) setStatus(st Status) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.status == st {
 		return false
 	}
+	was := s.status
 	s.status = st
 	s.statusSince = time.Now()
-	if st == StatusReady || st == StatusNeedsYou || st == StatusExited {
+	// A terminal whose command finished changed while you looked elsewhere.
+	if st == StatusReady || st == StatusNeedsYou || st == StatusExited || (st == StatusIdle && was == StatusWorking) {
 		s.unseen = true
 	}
 	return true

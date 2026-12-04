@@ -15,7 +15,7 @@ import (
 )
 
 // agentKinds are the kinds that run an agent, in the order the page lists them.
-var agentKinds = []Kind{KindClaude, KindCodex}
+var agentKinds = []Kind{KindClaude}
 
 // Agent is what the backend knows about an agent's CLI in the environment.
 type Agent struct {
@@ -73,10 +73,6 @@ func installCommand(k Kind) (argv []string, line string) {
 		line = "irm https://claude.ai/install.ps1 | iex"
 	case k == KindClaude:
 		line = "curl -fsSL https://claude.ai/install.sh | bash"
-	case k == KindCodex && windows:
-		line = "irm https://chatgpt.com/codex/install.ps1 | iex"
-	case k == KindCodex:
-		line = "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
 	default:
 		return nil, ""
 	}

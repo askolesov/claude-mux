@@ -62,14 +62,14 @@ func TestRenameNotRevertedWhilePending(t *testing.T) {
 	}
 }
 
-func TestRenameCodexStoresOnly(t *testing.T) {
-	m, s := catTab(t, KindCodex, StatusReady)
+func TestRenameTerminalStoresOnly(t *testing.T) {
+	m, s := catTab(t, KindTerminal, StatusIdle)
 	if err := m.Rename("t", "new name"); err != nil || s.View().Name != "new name" {
 		t.Fatalf("%v, name %q", err, s.View().Name)
 	}
 	time.Sleep(200 * time.Millisecond)
 	if strings.Contains(typed(s), "rename") {
-		t.Error("typed into a codex tab")
+		t.Error("typed into a terminal tab")
 	}
 }
 

@@ -9,26 +9,26 @@ func hookTab(kind Kind, st Status, sid string) (*Manager, *Session) {
 	return &Manager{sessions: []*Session{s}}, s
 }
 
-func TestApplyHookCodexStatuses(t *testing.T) {
+func TestApplyHookStatuses(t *testing.T) {
 	for _, c := range []struct {
-		event string
-		want  Status
+		event, note string
+		want        Status
 	}{
-		{"SessionStart", StatusReady},
-		{"UserPromptSubmit", StatusWorking},
-		{"PreToolUse", StatusWorking},
-		{"PostToolUse", StatusWorking},
-		{"PermissionRequest", StatusNeedsYou},
-		{"Stop", StatusReady},
-		{"Interrupt", StatusReady},
-		{"SessionEnd", StatusIdle}, // unchanged: codex sends it after 30 min idle too
+		{"SessionStart", "", StatusReady},
+		{"UserPromptSubmit", "", StatusWorking},
+		{"PreToolUse", "", StatusWorking},
+		{"PostToolUse", "", StatusWorking},
+		{"Notification", "permission_prompt", StatusNeedsYou},
+		{"Notification", "idle_prompt", StatusWorking}, // unchanged
+		{"Stop", "", StatusReady},
+		{"SessionEnd", "", StatusExited},
 	} {
-		m, s := hookTab(KindCodex, StatusIdle, "")
-		if err := m.ApplyHook("t", HookPayload{Event: c.event, SessionID: "u1", Source: "startup"}); err != nil {
+		m, s := hookTab(KindClaude, StatusWorking, "")
+		if err := m.ApplyHook("t", HookPayload{Event: c.event, SessionID: "u1", Source: "startup", NotificationType: c.note}); err != nil {
 			t.Fatal(err)
 		}
 		if got := s.View().Status; got != c.want {
-			t.Errorf("%s: %s, want %s", c.event, got, c.want)
+			t.Errorf("%s %s: %s, want %s", c.event, c.note, got, c.want)
 		}
 	}
 }
@@ -45,7 +45,7 @@ func TestApplyHookIgnoresOtherSession(t *testing.T) {
 	m, s := hookTab(KindClaude, StatusStarting, "")
 	_ = m.ApplyHook("t", HookPayload{Event: "SessionStart", SessionID: "a", Source: "startup"})
 	_ = m.ApplyHook("t", HookPayload{Event: "UserPromptSubmit", SessionID: "a"})
-	// A codex run inside the tab inherits its address.
+	// A claude run inside the tab inherits its address.
 	_ = m.ApplyHook("t", HookPayload{Event: "SessionStart", SessionID: "b", Source: "startup"})
 	_ = m.ApplyHook("t", HookPayload{Event: "Stop", SessionID: "b"})
 	if s.AgentSessionID != "a" || s.View().Status != StatusWorking {
@@ -76,5 +76,17 @@ func TestApplyHookFollowsInSessionResume(t *testing.T) {
 	_ = m.ApplyHook("t", HookPayload{Event: "UserPromptSubmit", SessionID: "b"})
 	if s.AgentSessionID != "b" || s.View().Status != StatusWorking {
 		t.Errorf("after /resume: id %q, %s", s.AgentSessionID, s.View().Status)
+	}
+}
+
+func TestTerminalCommandFinishedIsUnseen(t *testing.T) {
+	s := &Session{ID: "t", Kind: KindTerminal, status: StatusIdle}
+	s.setStatus(StatusWorking)
+	if s.View().Unseen {
+		t.Fatal("unseen while the command runs")
+	}
+	s.setStatus(StatusIdle)
+	if !s.View().Unseen {
+		t.Error("a finished command isn't unseen")
 	}
 }

@@ -29,13 +29,13 @@ const lastStatus = new Map();    // tab key -> status, for notifications
 
 const STATUS_TEXT = { starting: "Starting", working: "Working", ready: "Ready", idle: "Idle", "needs-you": "Needs you", exited: "Exited", stopped: "Stopped" };
 // What a tab runs, as New tab and the menus name it.
-const TAB_KINDS = ["claude", "codex", "terminal"];
-const TAB_KIND_TEXT = { claude: "Claude", codex: "Codex", terminal: "Terminal" };
+const TAB_KINDS = ["claude", "terminal"];
+const TAB_KIND_TEXT = { claude: "Claude", terminal: "Terminal" };
 const newLabel = (kind) => "New " + (kind === "terminal" ? "terminal" : TAB_KIND_TEXT[kind]);
-// Each agent's frequent flags, offered as checkboxes under the arguments.
-const FLAGS_BY_KIND = { claude: ["--dangerously-skip-permissions", "--chrome"], codex: ["--approve-for-me", "--search"], terminal: [] };
+// Claude's frequent flags, offered as checkboxes under the arguments.
+const FLAGS_BY_KIND = { claude: ["--dangerously-skip-permissions", "--chrome"], terminal: [] };
 const FLAGS = FLAGS_BY_KIND.claude; // the ones before v0.8, which only ran claude
-const FLAG_SHORT = { "--dangerously-skip-permissions": "skip permissions", "--chrome": "chrome", "--approve-for-me": "approve for me", "--search": "search" };
+const FLAG_SHORT = { "--dangerously-skip-permissions": "skip permissions", "--chrome": "chrome" };
 const KIND_TEXT = { local: "This machine", ssh: "SSH host", docker: "Docker container", wsl: "WSL distro" };
 
 // ---------- page settings ----------
@@ -45,11 +45,9 @@ const PAGE_DEFAULTS = {
   confirmClose: true,
   theme: "auto", termTheme: "auto", termSize: 13, termScrollbar: false, tabRows: "one",
   notifyNeeds: true, notifyReady: true, notifyAway: true,
-  // What New tab starts from: the options of the last tab of each agent
-  // started, and the kind ⌥N makes.
+  // What New tab starts from: the options of the last Claude tab started.
   lastTabs: {
     claude: { startup: false, message: "", args: "", flags: [...FLAGS_BY_KIND.claude] },
-    codex: { startup: false, message: "", args: "", flags: [...FLAGS_BY_KIND.codex] },
   },
   lastKind: "claude",
   // The directory of the last tab started, by environment name.
@@ -254,6 +252,8 @@ const base = (p) => String(p || "").replace(/[/\\]+$/, "").split(/[/\\]/).pop();
 // waiting: the tab waits for you. A terminal never does: its finished
 // commands show in the tree only.
 const waiting = (t) => t.kind !== "terminal" && (t.status === "needs-you" || (t.status === "ready" && t.unseen));
+// seenNot: finished, or changed, while you looked elsewhere (a green halo).
+const seenNot = (t) => t.unseen && (t.status === "ready" || t.status === "idle");
 const tab = (key) => tabs.find((t) => t.key === key);
 const env = (name) => envs.find((e) => e.name === name);
 const dead = (t) => t.status === "exited" || t.status === "stopped";
@@ -262,7 +262,7 @@ const backendOf = (name) => env(name)?.backend;
 const sessionsOf = (name) => backendOf(name)?.sessions || [];
 const groupsIn = (name) => backendOf(name)?.groups || [];
 const groupOf = (name, id) => groupsIn(name).find((g) => g.id === id);
-const rank = (t) => (t.status === "needs-you" ? 0 : t.status === "ready" && t.unseen ? 1 : 2);
+const rank = (t) => (t.status === "needs-you" ? 0 : seenNot(t) ? 1 : 2);
 const hasAgent = (name, kind) => !!backendOf(name)?.agents?.[kind]?.path;
 // canStart: the environment can start a tab of kind; a terminal needs no agent.
 const canStart = (name, kind = "claude") => env(name)?.state === "connected" && (kind === "terminal" || hasAgent(name, kind));
@@ -325,7 +325,7 @@ const crumbOf = (t) => placeOf(t.env, t.parent || "");
 // urgent is what a folded group shows: the most urgent tab's dot inside,
 // ring and all.
 function urgent(list) {
-  for (const [st, has] of [["needs-you", (t) => t.status === "needs-you"], ["ready unseen", (t) => t.status === "ready" && t.unseen],
+  for (const [st, has] of [["needs-you", (t) => t.status === "needs-you"], ["ready unseen", seenNot],
     ["working", (t) => t.status === "working" || t.status === "starting"], ["ready", (t) => t.status === "ready"], ["exited", dead]]) {
     if (list.some(has)) return st;
   }
@@ -354,32 +354,35 @@ function favicon(dot) {
 // ---------- glyphs ----------
 // A tab's glyph: its shape is what it runs, its colour how it is, and a halo
 // of the same shape means "look at me" (docs/redesign, Glyphs.dc.html).
+// Claude is a plain circle of our own (Anthropic's logo is a trademark);
+// terminal and browser are Material Symbols (Apache-2.0), on a 14-unit grid.
 const SHAPES = {
-  claude: "M3.9 3.6h6.2a1.7 1.7 0 0 1 1.7 1.7v3.4a1.7 1.7 0 0 1-1.7 1.7H3.9a1.7 1.7 0 0 1-1.7-1.7V5.3a1.7 1.7 0 0 1 1.7-1.7zM4.3 6.6a1 1 0 1 0 2 0 1 1 0 1 0-2 0zM7.7 6.6a1 1 0 1 0 2 0 1 1 0 1 0-2 0z",
-  claudeExited: "M3.9 3.6h6.2a1.7 1.7 0 0 1 1.7 1.7v3.4a1.7 1.7 0 0 1-1.7 1.7H3.9a1.7 1.7 0 0 1-1.7-1.7V5.3a1.7 1.7 0 0 1 1.7-1.7z",
-  codex: "M7 2.2a4.8 4.8 0 1 1 0 9.6 4.8 4.8 0 1 1 0-9.6z",
-  terminal: "M4.6 2.7 11.7 7l-7.1 4.3z",
+  claude: "M2.1 7a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0-9.8 0z",
+  terminal: "M2.04 11.67 q-0.35 0 -0.61 -0.26 t-0.26 -0.61 v-7.58 q0 -0.35 0.26 -0.61 t0.61 -0.26 h9.92 q0.35 0 0.61 0.26 t0.26 0.61 v7.58 q0 0.35 -0.26 0.61 t-0.61 0.26 H2.04Zm0 -0.88 h9.92 v-6.36 H2.04 v6.36Zm3.22 -3.18 l-1.21 -1.21 q-0.13 -0.13 -0.12 -0.31 t0.14 -0.31 q0.13 -0.13 0.31 -0.13 t0.31 0.13 l1.52 1.52 q0.13 0.13 0.13 0.31 t-0.13 0.31 L4.68 9.44 q-0.13 0.13 -0.31 0.13 t-0.31 -0.13 q-0.13 -0.13 -0.13 -0.31 t0.13 -0.31 l1.2 -1.21Zm2.32 2.19 q-0.19 0 -0.31 -0.12 T7.15 9.36 q0 -0.19 0.12 -0.31 T7.58 8.93 h2.33 q0.19 0 0.31 0.12 T10.35 9.36 q0 0.19 -0.12 0.31 T9.92 9.8 H7.58Z",
+  browser: "M4.72 12.37 Q3.66 11.91 2.87 11.13 t-1.25 -1.85 Q1.17 8.21 1.17 7 t0.46 -2.27 Q2.09 3.66 2.87 2.87 t1.85 -1.25 Q5.79 1.17 7 1.17 t2.27 0.46 Q10.34 2.09 11.13 2.87 t1.25 1.85 Q12.83 5.79 12.83 7 t-0.46 2.27 Q11.91 10.34 11.13 11.13 t-1.85 1.25 Q8.21 12.83 7 12.83 t-2.27 -0.46ZM6.37 11.94 v-1.2 q-0.51 0 -0.86 -0.38 t-0.35 -0.89 v-0.64 L2.17 5.85 q-0.07 0.29 -0.1 0.58 t-0.03 0.58 q0 1.9 1.23 3.31 T6.37 11.94Zm4.29 -1.57 q0.64 -0.7 0.97 -1.57 T11.96 7 q0 -1.55 -0.85 -2.81 T8.85 2.35 v0.26 q0 0.51 -0.35 0.89 t-0.86 0.38 h-1.27 v1.27 q0 0.25 -0.2 0.41 T5.73 5.72 h-1.21 v1.28 h3.76 q0.25 0 0.41 0.19 t0.16 0.44 v1.85 h0.63 q0.42 0 0.74 0.25 t0.44 0.64Z",
 };
-// glyphLook is a tab's glyph colour (a token) and halo; a terminal at its
-// prompt, and a codex before its first prompt, are grey.
+// glyphLook is a tab's glyph colour (a token) and halo. An exited or closed
+// tab keeps its shape, filled in a dim grey; a glyph is never an outline.
 function glyphLook(t) {
-  if (dead(t)) return { color: "exited" };
+  if (dead(t)) return { color: "exited-fill" };
   if (t.status === "needs-you") return { color: "needs", halo: "halo" };
-  if (t.status === "ready" && t.unseen) return { color: "ready", halo: "ready-halo" };
+  if (seenNot(t)) return { color: "ready", halo: "ready-halo" };
   if (t.status === "working") return { color: "working" };
   if (t.status === "starting") return { color: "working", dim: true };
-  if (t.status === "idle" || t.kind === "terminal") return { color: "muted" };
+  if (t.status === "idle" || t.kind !== "claude") return { color: "muted" };
   return { color: "ready" };
 }
+// glyphKind is the shape a tab shows: a terminal running claude shows
+// Claude's.
+const glyphKind = (t) => (t.kind === "terminal" && t.runsClaude ? "claude" : t.kind);
 // glyph draws a kind's glyph, for a tab t, or plain (a menu's) without one.
 function glyph(kind, t = null) {
   const look = t ? glyphLook(t) : { color: "text2" };
-  const exited = t && dead(t);
-  const d = (exited && SHAPES[kind + "Exited"]) || SHAPES[kind] || SHAPES.claude;
+  const d = SHAPES[t ? glyphKind(t) : kind] || SHAPES.claude;
   const c = `var(--${look.color})`;
   const halo = look.halo ? `<path d="${d}" fill="var(--${look.halo})" stroke="var(--${look.halo})" stroke-width="7" stroke-linejoin="round"/>` : "";
   return `<svg class="glyph${look.dim ? " dim" : ""}" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">${halo}` +
-    `<path fill-rule="evenodd" d="${d}" fill="${exited ? "none" : c}" stroke="${c}" stroke-width="${exited ? 1.5 : kind === "terminal" ? 0.8 : 0}" stroke-linejoin="round"/></svg>`;
+    `<path fill-rule="evenodd" d="${d}" fill="${c}"/></svg>`;
 }
 
 // ---------- rendering ----------
@@ -720,7 +723,7 @@ function connect(t) {
 }
 
 function exitedLine(t) {
-  const text = { codex: "codex exited. Press Enter to resume.", terminal: "The shell exited. Press Enter for a new one." }[tab(t.key)?.kind] || "claude exited. Press Enter to resume.";
+  const text = { terminal: "The shell exited. Press Enter for a new one." }[tab(t.key)?.kind] || "claude exited. Press Enter to resume.";
   setTimeout(() => t.term.write(`\r\n\x1b[33m${text}\x1b[0m\r\n`), 50);
 }
 
@@ -918,7 +921,7 @@ function renderDlg() {
   const dirty = $("tCwd").value.trim() !== o.cwd || dlgArgs() !== o.args;
   dlg.restart = dirty && t && !dead(t);
   $("tNotice").hidden = !dlg.restart;
-  $("tNoticeText").textContent = `Saving restarts ${{ codex: "codex", terminal: "the shell" }[dlg.kind] || "claude"} in this tab.${dlg.kind === "terminal" ? "" : " The conversation continues where it was."}`;
+  $("tNoticeText").textContent = `Saving restarts ${dlg.kind === "terminal" ? "the shell" : "claude"} in this tab.${dlg.kind === "terminal" ? "" : " The conversation continues where it was."}`;
   $("tOk").textContent = dlg.restart ? "Save and restart" : "Save";
 }
 for (const id of ["tArgs", "tCwd", "tStartup"]) $(id).addEventListener("input", renderDlg);
@@ -1167,7 +1170,7 @@ function renderEnvFacts() {
     if (!backendOf(e.name)) return "";
     return a?.path ? `${esc(a.version || "")} <span class="mono">${esc(home(a.path))}</span>` : "not installed";
   };
-  const facts = [["Status", esc(status)], ["Platform", esc((e.platform || "").replace("-", "/"))], ["Claude", agent("claude")], ["Codex", agent("codex")], ["Tabs", String(n)]];
+  const facts = [["Status", esc(status)], ["Platform", esc((e.platform || "").replace("-", "/"))], ["Claude", agent("claude")], ["Tabs", String(n)]];
   $("eFacts").innerHTML = facts.filter(([, v]) => v).map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
 }
 $("eFacts").addEventListener("click", (e) => {
@@ -1409,14 +1412,14 @@ function fuzzy(s, q) {
 // statusWord is how Jump says a tab's state, in its glyph's colour.
 function statusWord(t) {
   if (t.status === "needs-you") return ["Needs you", "var(--needs)"];
-  if (t.status === "ready" && t.unseen) return ["Done, unseen", "var(--ready)"];
+  if (seenNot(t)) return ["Done, unseen", "var(--ready)"];
   if (dead(t)) return ["Exited", "var(--muted)"];
   if (t.status === "working") return [t.kind === "terminal" ? "Running" : "Working", "var(--working)"];
   if (t.status === "idle" || t.kind === "terminal") return ["Idle", "var(--muted)"];
   if (t.status === "ready") return ["Ready", "var(--ready)"];
   return [STATUS_TEXT[t.status] || t.status, "var(--working)"];
 }
-const ACTIONS = [["new-claude", "New Claude", "⌥N"], ["new-codex", "New Codex", ""], ["new-terminal", "New terminal", ""], ["new-group", "New group", "⇧⌥N"], ["new-window", "New window", MOD + "N"], ["tab-settings", "Tab settings", MOD + "I"], ["settings", "Settings", MOD + ","]];
+const ACTIONS = [["new-claude", "New Claude", "⌥N"], ["new-terminal", "New terminal", ""], ["new-group", "New group", "⇧⌥N"], ["new-window", "New window", MOD + "N"], ["tab-settings", "Tab settings", MOD + "I"], ["settings", "Settings", MOD + ","]];
 function renderPalette() {
   if (!$("palette").classList.contains("open")) return;
   const raw = $("pIn").value;
@@ -1438,9 +1441,9 @@ function renderPalette() {
   } else {
     const actionsOnly = raw.startsWith(">");
     let q = actionsOnly ? raw.slice(1).trim() : raw.trim();
-    // "claude", "codex" or "term" first keeps that kind.
+    // "claude" or "term" first keeps that kind.
     const first = q.split(/\s+/)[0].toLowerCase();
-    const only = { claude: "claude", codex: "codex", term: "terminal", terminal: "terminal" }[first];
+    const only = { claude: "claude", term: "terminal", terminal: "terminal" }[first];
     if (only) q = q.slice(first.length).trim();
     const vis = visual();
     const found = actionsOnly ? [] : vis.filter((t) => (!only || t.kind === only) && fuzzy(`${t.name} ${crumbOf(t)} ${t.branch || ""}`, q))
@@ -1772,7 +1775,7 @@ $("list").addEventListener("keydown", (e) => {
 const targetOf = (row) => ({ kind: row.dataset.kind, key: row.dataset.key, env: row.dataset.env, id: row.dataset.node, fid: row.dataset.fid, row });
 function menuItems(target) {
   if (target.kind === "plus") return TAB_KINDS.map((k) => ["new-" + k, newLabel(k), k === page.lastKind ? "⌥N" : "", "", k]);
-  // New Claude, New Codex, New terminal, with their glyphs.
+  // New Claude, New terminal, with their glyphs.
   const kinds = (can) => TAB_KINDS.map((k) => can && ["new-" + k, newLabel(k), k === page.lastKind ? "⌥N" : "", "", k]);
   if (target.kind === "env") {
     const e = env(target.env);
@@ -1959,8 +1962,40 @@ window.addEventListener("keydown", (e) => {
     if (!dialog) step(e.shiftKey ? -1 : 1);
     return;
   }
-  if (e.key === "Escape") closeMenu();
+  if (mod && !e.altKey && !e.shiftKey && e.code === "KeyI") {
+    e.preventDefault(); e.stopPropagation();
+    if (selected && !dialog) openTabSettings(selected);
+    return;
+  }
+  // ⌘⇧↑/↓ moves the focused row (or the selected tab) within its container.
+  if (mod && e.shiftKey && !e.altKey && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
+    const row = document.activeElement?.closest?.(".trow");
+    const t = tab(selected);
+    const name = row && row.dataset.kind !== "env" ? row.dataset.env : t?.env;
+    const id = row && row.dataset.kind !== "env" ? row.dataset.node : t?.id;
+    if (name && id) { e.preventDefault(); e.stopPropagation(); shift(name, id, e.code === "ArrowUp" ? -1 : 1); }
+    return;
+  }
+  if (e.key === "Escape") { closeMenu(); return; }
+  // ⌥N / ⌥T / ⌥B: New Claude / terminal / browser tab next to this one;
+  // ⇧⌥N: a new group. They work without opening the + menu.
+  if (!e.altKey || e.metaKey || e.ctrlKey || dialog) return;
+  const kind = { KeyN: "claude", KeyT: "terminal", KeyB: "browser" }[e.code];
+  if (!kind) return;
+  e.preventDefault(); e.stopPropagation();
+  if (e.shiftKey) { if (kind === "claude") newGroupNear(); return; }
+  openNew({}, kind);
 }, true);
+
+// shift moves a tab or a group one place up or down among its siblings.
+function shift(name, id, dir) {
+  const node = groupOf(name, id) || tabs.find((t) => t.env === name && t.id === id);
+  if (!node) return;
+  const sib = kids(name, node.parent || "").map((k) => (k.group || k.tab).id);
+  const i = sib.indexOf(id);
+  const other = sib[i + dir];
+  if (other) place(name, id, { parent: node.parent || "", before: dir < 0 ? other : "", after: dir > 0 ? other : "" });
+}
 
 // The sidebar's right edge drags to resize it; the width is kept per browser.
 function setSide(px) {

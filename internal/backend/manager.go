@@ -32,7 +32,6 @@ var (
 type Manager struct {
 	stateFile  string
 	hooksFile  string
-	codexHook  string // the hook command codex sessions get (codex.go)
 	hookURL    string // the hook port's base, ".../hook/<token>"; a session adds its id
 	defaultCwd string // where a new tab starts when New tab names no directory
 
@@ -70,7 +69,6 @@ func NewManager(stateDir, hookURL, exe, defaultCwd string, global, old StartupMe
 	if err := writeHookSettings(m.hooksFile, exe); err != nil {
 		return nil, err
 	}
-	m.codexHook = codexHookCommand(stateDir, exe)
 	if err := m.load(stateDir, stateSteps(old)); err != nil {
 		return nil, err
 	}
@@ -244,9 +242,9 @@ func (m *Manager) Start(id string) error {
 	}); err != nil {
 		return err
 	}
-	// Codex says nothing until the first prompt, and a shell has no hooks:
-	// both are idle until they say otherwise.
-	if s.Kind != KindClaude {
+	// A shell has no hooks: it is idle until its foreground process says
+	// otherwise.
+	if s.Kind == KindTerminal {
 		s.setStatus(StatusIdle)
 	}
 	m.changes.Notify()
@@ -268,13 +266,6 @@ func (m *Manager) command(s *Session) (string, []string, error) {
 	agent := m.Agent(kind).Path
 	if agent == "" {
 		return "", nil, errNoAgent(kind)
-	}
-	prompt := ""
-	if kind == KindCodex {
-		if sid != "" {
-			prompt = startupPrompt(m.globalMessage(), resume, own)
-		}
-		return agent, codexArgs(m.codexHook, sid, tabArgs, prompt), nil
 	}
 	args := append([]string{"--settings", m.hooksFile, "--name", name}, tabArgs...)
 	s.mu.Lock()

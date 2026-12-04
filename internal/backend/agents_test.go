@@ -11,7 +11,6 @@ func TestInstallCommandPerKind(t *testing.T) {
 	}
 	for kind, want := range map[Kind]string{
 		KindClaude:   "curl -fsSL https://claude.ai/install.sh | bash",
-		KindCodex:    "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
 		KindTerminal: "",
 	} {
 		argv, line := installCommand(kind)
