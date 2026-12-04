@@ -42,6 +42,8 @@ type Hub struct {
 
 	changes stream.Notifier // wakes the windows' state streams (/hub/ws)
 
+	pages pages // browser tabs' page proxies (browse.go)
+
 	mu   sync.Mutex
 	envs []*Env
 }
@@ -116,6 +118,7 @@ func (h *Hub) Start(addr string) (stop func(), err error) {
 			go func() { defer wg.Done(); e.Close() }()
 		}
 		wg.Wait()
+		h.pages.close(nil)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
@@ -234,6 +237,7 @@ func (h *Hub) Remove(name string) error {
 	h.mu.Lock()
 	h.envs = slices.DeleteFunc(h.envs, func(x *Env) bool { return x == e })
 	h.mu.Unlock()
+	h.pages.close(e)
 	go e.Close()
 	h.save()
 	h.changes.Notify()

@@ -45,6 +45,7 @@ func (h *Hub) Handler() http.Handler {
 	hub.PUT("/settings", hh.setSettings)
 	hub.POST("/update/check", hh.checkUpdate)
 	hub.POST("/update/apply", hh.applyUpdate)
+	hub.POST("/browse", hh.browse)
 
 	r.Any("/env/:name/*path", hh.toEnv)
 	return r
@@ -162,6 +163,25 @@ func (hh handler) checkUpdate(c *gin.Context) {
 func (hh handler) applyUpdate(c *gin.Context) {
 	out := stream.NewLines(c)
 	out.End(hh.hub.updates.Apply(func(step string) { out.Send(gin.H{"step": step}) }))
+}
+
+// browse answers where a browser tab shows an address of its environment:
+// the address on the page proxy for its origin (browse.go).
+func (hh handler) browse(c *gin.Context) {
+	var req struct {
+		Env string `json:"env" binding:"required"`
+		URL string `json:"url" binding:"required"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	e := hh.hub.env(req.Env)
+	if e == nil {
+		respond(c, nil, errNoEnv)
+		return
+	}
+	u, err := hh.hub.pages.open(e, req.URL)
+	respond(c, gin.H{"url": u}, err)
 }
 
 // toEnv forwards a request to an environment's backend, with
