@@ -131,37 +131,6 @@ func (u *updater) prune(running string) {
 	}
 }
 
-// GoBack restarts the hub on an earlier version it kept, telling step how it
-// goes; automatic updates pause until turned back on.
-func (u *updater) GoBack(ver string, step func(string)) error {
-	if u.dev() {
-		return errors.New("this is a development build, which doesn't update")
-	}
-	dir := filepath.Join(u.keepDir, ver)
-	if ver == u.current || !slices.ContainsFunc(u.kept(), func(k Kept) bool { return k.Version == ver }) {
-		return fmt.Errorf("%s isn't kept here", ver)
-	}
-	u.mu.Lock()
-	busy := u.updating
-	u.updating = !busy
-	u.mu.Unlock()
-	if busy {
-		return errors.New("already updating")
-	}
-	report := func(s string) { u.setStep(s); step(s) }
-	report("keeping " + u.current)
-	if err := u.keepCurrent(); err != nil {
-		fmt.Fprintln(os.Stderr, "keeping", u.current, "to come back to:", err)
-	}
-	report("going back to " + ver)
-	relaunch, err := u.putBack(dir)
-	if err == nil {
-		// Going back is no update: no What's new for it.
-		u.st.change(func(h *hubState) { h.Settings.CheckUpdates = false; h.Update.Updated = nil })
-	}
-	return u.finish(ver, relaunch, err)
-}
-
 // putBack puts the kept build in dir where the running hub is, returning
 // the command that starts it.
 func (u *updater) putBack(dir string) ([]string, error) {

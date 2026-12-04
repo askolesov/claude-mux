@@ -127,7 +127,7 @@ The hub's own API is `/hub/...`:
 | `POST /hub/environments/:name/reconnect` | start that backend again |
 | `PUT /hub/settings` | every hub setting at once (the page's own, too) |
 | `POST /hub/update/check`, `/apply` | updates; apply streams its progress as JSON lines |
-| `POST /hub/update/back` | `{version}`: restart on a kept earlier version, streaming like apply |
+| `POST /hub/update/install` | `{version}`: restart on a release of the channel, newer or older, streaming like apply |
 | `POST /hub/browse` | `{env, url}`: the address a browser tab's frame shows, on the page proxy for that origin |
 | `POST /hub/pick-folder` | the system's folder picker on this machine, for the local New tab |
 | `POST /hub/open-log` | opens `hub.log` |
@@ -521,17 +521,29 @@ WebView2 on Windows, WebKitGTK on Linux.
 
 ## Updates
 
-`internal/hub/update.go`. A release hub asks the GitHub API for the latest
-release:
+`internal/hub/update.go`, `channels.go`. A release hub asks the GitHub API
+for the list of releases:
 
 - when it starts, then every hour, if checks are on (Settings › Updates)
-  and the last one was more than "every N days" ago
+  and the last one was more than a day (Daily) or a week (Weekly) ago
 - on Check now
 
-A newer one shows in the sidebar and in Settings › Updates, with one
-notification per version. Development builds never check.
+**Channels.** *Stable* takes stable releases only; *Release candidate*
+takes every release, RCs (`v1.2.3-rc.N`, published as GitHub pre-releases
+by `release.yml`) and stable ones, newest first, a stable after its own
+RCs. Each channel stays at the newest release on it: on the RC channel a
+stable that comes out after the last RC is the newest there too. Hubs from
+before channels read `releases/latest`, which skips pre-releases, so they
+never see an RC.
 
-**Update and restart**:
+The newest release on the channel, when newer than the running one, shows
+in the sidebar and in Settings › Updates, with one notification per
+version. Settings › Updates lists the channel's releases; picking one
+names the button: *Update to* (newer, stable), *Install* (newer, an RC) or
+*Go back to* (older), with no further question. Development builds never
+check.
+
+**Installing a release** (an update, an RC, or going back):
 
 1. downloads this platform's file of the release and checks it against
    `checksums.txt`
@@ -559,14 +571,14 @@ install and going back show nothing; Settings › Updates opens it again.
 
 **Going back** (Settings › Updates):
 
-- Before installing, an update copies the running version to
+- Before installing anything, the hub copies the running version to
   `<state>/versions/<version>/` (the `.app`, or the binary) with
   `kept.json` (its version and when it was installed). The two most
   recently installed stay; older ones are removed.
-- *Go back…* asks first, then puts a kept copy in place the same way an
-  update does (`replaceDir`, `replaceFile`) and restarts into it: never a
-  download. It keeps the version it leaves, and turns automatic checks
-  off, so that version isn't installed again behind your back.
+- Going back to a kept version puts that copy in place the same way an
+  update does (`replaceDir`, `replaceFile`), with no download; any other
+  older release is downloaded like an update. It turns automatic checks
+  off, so the version left isn't installed again behind your back.
 - A state file is refused by a version older than the one that wrote it
   (`migrate.ErrNewer`). After going back, such a file is read from the
   copy kept when the newer version upgraded it, `<file>.v<N>.bak`, and the

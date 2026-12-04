@@ -1512,19 +1512,20 @@ $("nBack").onclick = () => {
   const v = $("nBack").dataset.v;
   $("newsDlg").close();
   openSettings("updates");
-  goingBack = v;
+  pickedVersion = v;
   renderSettings();
 };
 
-// goBack restarts claude-mux on an earlier version it kept.
-async function goBack(version) {
+// installVersion restarts claude-mux on a release of its channel: an
+// update, a release candidate, or going back.
+async function installVersion(version) {
   let result = { error: "the connection to the hub broke" };
   try {
-    await streamLines("/hub/update/back", (msg) => { if (!msg.step) result = msg; }, { version });
+    await streamLines("/hub/update/install", (msg) => { if (!msg.step) result = msg; }, { version });
   } catch (err) {
     result = { error: err.message };
   }
-  if (result.error) say(`Going back failed: ${result.error}`);
+  if (result.error) say(`Installing ${version} failed: ${result.error}`);
 }
 
 // ---------- settings ----------
@@ -1534,7 +1535,7 @@ let checking = false; // Check now is waiting for its answer
 
 function openSettings(which = "general") {
   settingsTab = which;
-  goingBack = null;
+  pickedVersion = null;
   renderSettings();
   $("setDlg").showModal();
 }
@@ -1547,12 +1548,11 @@ const segOf = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button t
 const sRow = (label, control) => `<div class="srow"><span>${label}</span>${control}</div>`;
 
 let settingsTab = "general";
-let goingBack = null; // the version Go back… asks about
+let pickedVersion = null; // the release picked in Settings › Updates; null for the channel's latest
 $("sTabs").addEventListener("click", (e) => {
   const b = e.target.closest("[data-stab]");
   if (!b) return;
   settingsTab = b.dataset.stab;
-  goingBack = null;
   renderSettings();
 });
 function renderSettings() {
@@ -1585,36 +1585,62 @@ function renderSettings() {
 
 // Settings › Updates, one thing per row: the version card, automatic
 // checks, how often, and going back to an earlier version.
+// Settings › Updates (docs/redesign, Settings*.dc.html): the installed
+// version, the channel, that channel's releases, and one button named for
+// what picking one does: Update to, Install (an RC) or Go back to. No
+// extra confirmation: the button says it.
+const plainVer = (v) => String(v || "").replace(/^v/, "");
+const rcTag = (v) => (/-rc\.\d+$/.test(v || "") ? `<span class="rctag">RC</span>` : "");
 function renderUpdates() {
   const u = update || {};
   const s = hubSettings || {};
   const days = s.everyDays || 1;
-  let checked = checking ? "Checking…" : u.lastCheck ? `Checked ${dayAndTime(u.lastCheck)}` : "Not checked yet";
-  if (u.dev) checked = "A development build, which doesn't update.";
-  else if (u.error && !checking) checked += ` · <span title="${esc(u.error)}">the last check failed</span>`;
-  const now = u.dev || u.updating || checking ? "" : ` · <button type="button" class="link" id="sNow">Check now</button>`;
-  const title = u.updating ? `Updating: ${esc(u.step || "starting")}…` : u.latest ? `${esc(u.latest)} is ready to install` : u.dev ? "" : "You're up to date";
-  const notes = u.latest && u.notes?.length ? `<div class="notes">${u.notes.map((n) => `<span>${esc(n)}</span>`).join("")}${u.notesUrl ? `<button type="button" class="link" id="sNotes">All changes</button>` : ""}</div>` : "";
-  const kept = u.kept || [];
-  const pick = goingBack || kept[0]?.version || "";
-  const installed = (k) => k.installed ? ` — installed ${new Date(k.installed).toLocaleDateString([], { day: "numeric", month: "short" })}` : "";
-  const back = kept.length ? `<div class="goback">
-      <div><div>Go back to an earlier version</div><div class="quiet">If something broke after an update. The last two versions are kept.</div></div>
-      <div class="row"><select id="sBackTo" aria-label="Version to go back to" ${goingBack ? "disabled" : ""}>${kept.map((k) => `<option value="${esc(k.version)}" ${k.version === pick ? "selected" : ""}>${esc(k.version)}${installed(k)}</option>`).join("")}</select>
-        <button type="button" class="btn small" id="sBack" ${goingBack || u.updating ? "disabled" : ""}>Go back…</button></div>
-      ${goingBack ? `<div class="ask" role="alertdialog"><span>claude-mux restarts on ${esc(goingBack)}. Your tabs, groups and Claude sessions stay as they are. Automatic updates pause until you turn them back on, so ${esc(u.current || hubVersion)} isn't installed again behind your back.</span>
-        <div class="row"><button type="button" class="btn small" id="sBackNo">Cancel</button><button type="button" class="btn small amber" id="sBackYes">Go back to ${esc(goingBack)}</button></div></div>` : ""}
-    </div>` : "";
+  const rc = u.channel === "rc";
+  const list = u.releases || [];
+  if (!list.some((r) => r.version === pickedVersion)) pickedVersion = null;
+  const pick = list.find((r) => r.version === pickedVersion) || list.find((r) => r.latest) || list[0];
+  let checked = checking ? "checking…" : u.lastCheck ? `checked ${dayAndTime(u.lastCheck)}` : "not checked yet";
+  if (u.error && !checking) checked += ` · <span title="${esc(u.error)}">the last check failed</span>`;
+  const now = u.updating || checking ? "" : `<span class="quiet">·</span><button type="button" class="link" id="sNow">Check now</button>`;
+  let action = "";
+  if (u.dev) {
+    action = `<div class="uprow"><span class="quiet">A development build, which doesn't update.</span></div>`;
+  } else if (u.updating) {
+    action = `<div class="uprow"><span class="quiet">${esc(u.step || "Starting")}…</span></div>`;
+  } else if (pick && !pick.installed) {
+    const older = !isNewer(pick.version, u.current);
+    const news = pick.url ? ` <button type="button" class="link" data-notes="${esc(pick.url)}">What's new</button>` : "";
+    const [text, label, cls] = older
+      ? [`Restarts on ${esc(plainVer(pick.version))}. Tabs and sessions stay; automatic updates pause.`, `Go back to ${plainVer(pick.version)}`, "amber-line"]
+      : pick.rc ? [`A release candidate, may have rough edges. Restarts the app.${news}`, `Install ${plainVer(pick.version)}`, "primary"]
+        : [`Restarts the app; your tabs keep running.${news}`, `Update to ${plainVer(pick.version)}`, "primary"];
+    action = `<div class="uprow"><span class="${older ? "warn" : "quiet"}">${text}</span><button type="button" class="btn small ${cls}" id="sDo" data-v="${esc(pick.version)}">${esc(label)}</button></div>`;
+  } else if (pick?.installed) {
+    const news = u.whatsNew ? ` <button type="button" class="link" id="sNews">What's new</button>` : "";
+    action = `<div class="uprow"><span class="quiet">${pick.latest ? `You're on the latest ${rc ? "release" : "stable version"}.` : "This is the version running."}${news}</span></div>`;
+  }
+  const option = (r) => `<option value="${esc(r.version)}" ${r === pick ? "selected" : ""}>${esc(plainVer(r.version))}${r.latest ? " · latest" : ""}${r.installed ? " · installed" : ""}</option>`;
   $("sBody").innerHTML = `
-    <div class="upcard">
-      <div class="uphead"><div><div class="upname">claude-mux ${esc(hubVersion)}</div><div class="quiet">${title}</div></div><span class="fill"></span>
-        ${u.latest && !u.updating ? `<button type="button" class="btn small primary" id="sApply" title="Restarts claude-mux; every tab resumes">Update to ${esc(u.latest)}</button>` : ""}</div>
-      ${notes}
-      <div class="checked">${checked}${now}${u.whatsNew && !u.latest ? ` · <button type="button" class="link" id="sNews">What's new in ${esc(hubVersion.replace(/^v/, ""))}</button>` : ""}</div>
-    </div>
+    <div class="ssec">Version</div>
+    ${sRow("Installed", `<span class="inst"><span class="mono">${esc(plainVer(hubVersion))}</span>${rcTag(hubVersion)}${u.dev ? "" : `<span class="quiet">· ${checked}</span>${now}`}</span>`)}
+    ${sRow(`<span>Channel<span class="sub">${rc ? "All releases, RCs included" : "Stable releases only"}</span></span>`,
+    `<div class="seg" role="radiogroup" aria-label="Channel">${[["stable", "Stable"], ["rc", "Release candidate"]].map(([c, l]) => `<button type="button" role="radio" data-channel="${c}" aria-checked="${(rc ? "rc" : "stable") === c}">${l}</button>`).join("")}</div>`)}
+    ${list.length ? sRow(`<label for="sVer">Version</label>`, `<select id="sVer" ${u.updating ? "disabled" : ""}>${list.map(option).join("")}</select>`) : ""}
+    ${action}
+    <div class="ssec">Automatic updates</div>
     ${swRow("Check for updates automatically", !!s.checkUpdates, `id="sCheck"`)}
-    ${sRow("How often", `<div class="seg ${s.checkUpdates ? "" : "off"}" role="radiogroup" aria-label="How often">${[[1, "Daily"], [7, "Weekly"]].map(([d, l]) => `<button type="button" role="radio" data-days="${d}" aria-checked="${(days >= 7 ? 7 : 1) === d}" ${s.checkUpdates ? "" : "disabled"}>${l}</button>`).join("")}</div>`)}
-    ${back}`;
+    ${sRow("How often", `<div class="seg ${s.checkUpdates ? "" : "off"}" role="radiogroup" aria-label="How often">${[[1, "Daily"], [7, "Weekly"]].map(([d, l]) => `<button type="button" role="radio" data-days="${d}" aria-checked="${(days >= 7 ? 7 : 1) === d}" ${s.checkUpdates ? "" : "disabled"}>${l}</button>`).join("")}</div>`)}`;
+}
+// isNewer compares release versions (v1.2.3, v1.2.3-rc.N) as the hub does.
+function isNewer(a, b) {
+  const parse = (v) => {
+    const m = /^v(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/.exec(v || "");
+    return m ? [+m[1], +m[2], +m[3], m[4] ? +m[4] : Infinity] : null;
+  };
+  const x = parse(a), y = parse(b);
+  if (!x || !y) return false;
+  for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return false;
 }
 
 $("sBody").addEventListener("click", async (e) => {
@@ -1645,11 +1671,13 @@ $("sBody").addEventListener("click", async (e) => {
   if (t.closest("#sApply")) { $("setDlg").close(); applyUpdate(); return; }
   const days = t.closest("[data-days]");
   if (days) { saveSettings({ everyDays: Number(days.dataset.days) }); renderSettings(); return; }
-  if (t.closest("#sNotes")) { openLink(update.notesUrl); return; }
+  const notes = t.closest("[data-notes]");
+  if (notes) { openLink(notes.dataset.notes); return; }
   if (t.closest("#sNews")) { $("setDlg").close(); showWhatsNew(false); return; }
-  if (t.closest("#sBack")) { goingBack = $("sBackTo").value; renderSettings(); return; }
-  if (t.closest("#sBackNo")) { goingBack = null; renderSettings(); return; }
-  if (t.closest("#sBackYes")) { const v = goingBack; goingBack = null; $("setDlg").close(); goBack(v); }
+  const ch = t.closest("[data-channel]");
+  if (ch) { pickedVersion = null; saveSettings({ channel: ch.dataset.channel }); renderSettings(); return; }
+  const go = t.closest("#sDo");
+  if (go) { $("setDlg").close(); installVersion(go.dataset.v); }
 });
 $("sLog").onclick = () => request("POST", "/hub/open-log").catch((err) => say(err.message));
 // The global startup message saves as it is typed (saveSettings waits for a pause).
@@ -1659,6 +1687,7 @@ $("sBody").addEventListener("input", (e) => {
 $("sBody").addEventListener("change", (e) => {
   const t = e.target;
   if (t.id === "sTerm") setPage({ termTheme: t.value });
+  if (t.id === "sVer") { pickedVersion = t.value; renderSettings(); }
 });
 
 // ---------- jump and move to ----------

@@ -3,6 +3,7 @@ package hub
 import (
 	_ "embed"
 	"encoding/json"
+	"strings"
 )
 
 // What's new: after an update, the first window on the new version shows
@@ -28,18 +29,23 @@ type Highlight struct {
 	Text  string `json:"text"`
 }
 
-// notesFor is what's new in version; a development build shows the newest.
-func notesFor(version string) *Notes {
+// notesFor is what's new in a version: its own entry, or a release
+// candidate's stable one (v1.2.3 for v1.2.3-rc.2); a development build
+// shows the newest.
+func notesFor(ver string) *Notes {
 	var all []Notes
 	if json.Unmarshal(whatsNewJSON, &all) != nil || len(all) == 0 {
 		return nil
 	}
-	if _, ok := semver(version); !ok {
+	if _, ok := parseVersion(ver); !ok {
 		return &all[0]
 	}
-	for i := range all {
-		if all[i].Version == version {
-			return &all[i]
+	base, _, _ := strings.Cut(ver, "-rc.")
+	for _, want := range []string{ver, base} {
+		for i := range all {
+			if all[i].Version == want {
+				return &all[i]
+			}
 		}
 	}
 	return nil

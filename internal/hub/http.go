@@ -45,7 +45,7 @@ func (h *Hub) Handler() http.Handler {
 	hub.PUT("/settings", hh.setSettings)
 	hub.POST("/update/check", hh.checkUpdate)
 	hub.POST("/update/apply", hh.applyUpdate)
-	hub.POST("/update/back", hh.goBack)
+	hub.POST("/update/install", hh.install)
 	hub.POST("/update/seen", hh.seenWhatsNew)
 	hub.POST("/browse", hh.browse)
 
@@ -167,9 +167,9 @@ func (hh handler) applyUpdate(c *gin.Context) {
 	out.End(hh.hub.updates.Apply(func(step string) { out.Send(gin.H{"step": step}) }))
 }
 
-// goBack restarts the hub on an earlier version it kept (keep.go),
-// streaming its progress like applyUpdate.
-func (hh handler) goBack(c *gin.Context) {
+// install restarts the hub on a release of the channel: newer (an update)
+// or older (going back), streaming its progress like applyUpdate.
+func (hh handler) install(c *gin.Context) {
 	var req struct {
 		Version string `json:"version" binding:"required"`
 	}
@@ -177,7 +177,7 @@ func (hh handler) goBack(c *gin.Context) {
 		return
 	}
 	out := stream.NewLines(c)
-	out.End(hh.hub.updates.GoBack(req.Version, func(step string) { out.Send(gin.H{"step": step}) }))
+	out.End(hh.hub.updates.Install(req.Version, func(step string) { out.Send(gin.H{"step": step}) }))
 }
 
 // seenWhatsNew notes that What's new was shown, so no window shows it again.

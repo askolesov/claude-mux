@@ -319,9 +319,11 @@ tab* on the left, in red.
 ### Settings
 
 Mockups: `Settings.dc.html` (General), `SettingsUpdates.dc.html`,
-`SettingsRollback.dc.html`. The gear, or ⌘,. Two tabs under the title,
-**General** and **Updates** (a small blue dot on Updates while a release is
-out). A fixed footer: state folder and *Open log*.
+`SettingsChannelRc.dc.html`, `SettingsGoBack.dc.html`,
+`SettingsUpToDate.dc.html`, `SettingsStableAfterRc.dc.html`. The gear, or
+⌘,. Two tabs under the title, **General** and **Updates** (a small blue dot
+on Updates while there is something to update to). A fixed footer: state
+folder and *Open log*.
 
 **General**:
 
@@ -333,24 +335,35 @@ out). A fixed footer: state folder and *Open log*.
 - **Notifications**: When a tab needs me, When a tab finishes, Only while I
   am in another window.
 
-**Updates**, one thing per row:
+**Updates**, the same section style as General:
 
-1. A card: **agent-mux 0.9.2**, *0.9.3 is ready to install*, **Update to
-   0.9.3** on the right (restarts the app); two lines of what's new and
-   *All changes*; *Checked today, 14:20 · Check now*. With no release out
-   the card says *You're up to date* and has no button.
-2. *Check for updates automatically*, a switch.
-3. *How often*: Daily / Weekly (greyed out while the switch is off).
-4. **Go back to an earlier version** (*If something broke after an update.
-   The last two versions are kept.*): a version picker (*0.9.1 — installed
-   3 Nov*, *0.9.0 — installed 21 Oct*) and *Go back…*, which asks first,
-   inline: *agent-mux restarts on 0.9.1. Your tabs, groups and Claude
-   sessions stay as they are. Automatic updates pause until you turn them
-   back on, so 0.9.2 isn't installed again behind your back.* · *Cancel*,
-   **Go back to 0.9.1** (amber).
+- **Version**
+  - *Installed*: the version (mono, with an amber **RC** tag on a release
+    candidate) · *checked 14:20* · *Check now*.
+  - *Channel*: **Stable** (*Stable releases only*) or **Release candidate**
+    (*All releases, RCs included*). The RC channel lists every release,
+    stable ones too, newest first: when a stable comes out after the last
+    RC it is the newest there as well, so nobody is left behind on an RC.
+  - *Version*: that channel's releases; the newest is preselected and marked
+    *latest*, yours *installed*. Switching the channel reloads the list.
+  - One line on what will happen, and one button named for it:
+    - **Update to 0.9.3** (blue): *Restarts the app; your tabs keep
+      running.* · *What's new*
+    - **Install 0.9.4-rc.2** (blue): *A release candidate, may have rough
+      edges. Restarts the app.* · *What's new*
+    - **Go back to 0.9.1** (amber outline): *Restarts on 0.9.1. Tabs and
+      sessions stay; automatic updates pause.*
+    - nothing to do: no button, *You're on the latest stable version.*
+- **Automatic updates**: *Check for updates automatically*; *How often*
+  (Daily / Weekly, greyed out while off).
 
-So the updater keeps the two previous builds next to the current one, and
-going back is a restart onto one of them, never a download.
+No card, no extra confirmations: the button's name says what it does. The
+dot on the Updates tab shows only while the channel has something newer
+than what's installed. Going back downloads the older build if it isn't
+kept locally.
+
+Environments are managed in the tree, and new tabs repeat the last one, so
+neither has settings here.
 
 ### What's new
 
@@ -363,15 +376,11 @@ opens after an update (not on a fresh install, not after going back). A
 - up to three highlights, each a small icon, a bold line and one sentence;
 - one line for the rest: *And 11 fixes, among them: …*;
 - footer: *Something broke? Go back to 0.9.2* on the left (opens Settings ›
-  Updates with the confirmation already open), *All changes* (the full
+  Updates with the previous version picked), *All changes* (the full
   release notes), and **Got it**. Esc and × close it too.
 
-The same dialog opens from *All changes* in Settings › Updates for the
-installed version. Release notes ship inside the build, so it works
-offline.
-
-Environments are managed in the tree, and new tabs repeat the last one, so
-neither has settings here.
+The same dialog opens from *What's new* in Settings › Updates. Release
+notes ship inside the build, so it works offline.
 
 ### Connect environment
 
@@ -433,7 +442,8 @@ the tab, esc closes the list.
 than in a browser. `Main` is the window; most others import it with props
 (`theme`, `rows`, `contextMenu`, `newGroupIn`, `plusMenu`, `renameTab`,
 `resizing`, `activeTab`) or draw a dialog over it. `TabSettings` and
-`NewTab` take `kind`; `Settings` takes `page` and `rollback`.
+`NewTab` take `kind`; `Settings` takes `page`, `channel`, `installed`,
+`version` and `stableOut`.
 
 In the canvas's order:
 
@@ -458,8 +468,11 @@ In the canvas's order:
 | | `TabSettingsTerminal.dc.html` | Tab settings, terminal | [tab-settings-terminal](screenshots/tab-settings-terminal.png) |
 | | `TabSettingsBrowser.dc.html` | Tab settings, browser | [tab-settings-browser](screenshots/tab-settings-browser.png) |
 | Settings and updates | `Settings.dc.html` | Settings › General | [settings](screenshots/settings.png) |
-| | `SettingsUpdates.dc.html` | Settings › Updates | [settings-updates](screenshots/settings-updates.png) |
-| | `SettingsRollback.dc.html` | going back to an earlier version | [settings-rollback](screenshots/settings-rollback.png) |
+| | `SettingsUpdates.dc.html` | Updates: an update is out | [settings-updates](screenshots/settings-updates.png) |
+| | `SettingsChannelRc.dc.html` | Updates: Release candidate channel | [settings-channel-rc](screenshots/settings-channel-rc.png) |
+| | `SettingsGoBack.dc.html` | Updates: going back to an older version | [settings-go-back](screenshots/settings-go-back.png) |
+| | `SettingsUpToDate.dc.html` | Updates: up to date | [settings-up-to-date](screenshots/settings-up-to-date.png) |
+| | `SettingsStableAfterRc.dc.html` | Updates: on an RC, a newer stable is out | [settings-stable-after-rc](screenshots/settings-stable-after-rc.png) |
 | | `WhatsNew.dc.html` | what's new, after an update | [whats-new](screenshots/whats-new.png) |
 | Environments | `ConnectEnv.dc.html` | Connect environment | [connect-env](screenshots/connect-env.png) |
 | | `EnvSettings.dc.html` | Environment settings | [env-settings](screenshots/env-settings.png) |

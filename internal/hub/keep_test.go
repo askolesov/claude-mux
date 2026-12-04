@@ -32,7 +32,7 @@ func TestKeptAndPrune(t *testing.T) {
 	if len(got) != 2 || got[0].Version != "v0.9.2" || got[1].Version != "v0.9.1" {
 		t.Errorf("after prune %+v", got)
 	}
-	if err := u.GoBack("v0.8.0", func(string) {}); err == nil {
+	if err := u.Install("v0.7.0", func(string) {}); err == nil {
 		t.Error("went back to a version that isn't kept")
 	}
 }

@@ -159,10 +159,13 @@ back.
   under it. Drag the sidebar's right edge to make it wider (200–480 px);
   double-click it to reset.
 - **Updates** (Settings › Updates): checks daily or weekly, or when you
-  ask. The two versions before the current one are kept: if something
-  broke after an update, Go back… restarts on one of them, with your tabs
-  as they are, and pauses automatic updates. The first window after an
-  update shows what's new in it, once.
+  ask. Two channels: *Stable*, and *Release candidate*, which also offers
+  RCs (and moves on to a stable that comes out after them). Pick any
+  release of the channel: newer updates, older goes back, with your tabs
+  as they are; going back pauses automatic updates. The two versions
+  before the current one are kept, so going back to them needs no
+  download. The first window after an update shows what's new in it,
+  once.
 - **Environments**: **Connect environment**, under the last one, adds one.
   You can add:
   - an SSH host (it must accept your key without a password prompt)

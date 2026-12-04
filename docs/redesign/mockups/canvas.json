@@ -219,27 +219,54 @@
       "y": 3780,
       "w": 1440,
       "h": 900,
-      "title": "Settings · Updates",
-      "expand": "fill",
-      "is_interactive": true
-    },
-    "SettingsRollback.dc.html": {
-      "x": 3040,
-      "y": 3780,
-      "w": 1440,
-      "h": 900,
-      "title": "Settings · going back to an earlier version",
+      "title": "Settings · Updates: an update is out",
       "expand": "fill",
       "is_interactive": true
     },
     "WhatsNew.dc.html": {
-      "x": 4560,
+      "x": 9120,
       "y": 3780,
       "w": 1440,
       "h": 900,
       "title": "What's new, after an update",
       "expand": "fill",
       "is_interactive": true
+    },
+    "SettingsChannelRc.dc.html": {
+      "w": 1440,
+      "h": 900,
+      "expand": "fill",
+      "is_interactive": true,
+      "x": 3040,
+      "y": 3780,
+      "title": "Settings · Updates: Release candidate channel"
+    },
+    "SettingsGoBack.dc.html": {
+      "w": 1440,
+      "h": 900,
+      "expand": "fill",
+      "is_interactive": true,
+      "x": 4560,
+      "y": 3780,
+      "title": "Settings · Updates: going back to an older version"
+    },
+    "SettingsUpToDate.dc.html": {
+      "w": 1440,
+      "h": 900,
+      "expand": "fill",
+      "is_interactive": true,
+      "x": 6080,
+      "y": 3780,
+      "title": "Settings · Updates: up to date"
+    },
+    "SettingsStableAfterRc.dc.html": {
+      "w": 1440,
+      "h": 900,
+      "expand": "fill",
+      "is_interactive": true,
+      "x": 7600,
+      "y": 3780,
+      "title": "Settings · Updates: on an RC, a newer stable is out"
     }
   },
   "createdOnFiles": {
@@ -277,7 +304,7 @@
       "text": "Settings and updates",
       "x": 0,
       "y": 3520,
-      "maxW": 6000
+      "maxW": 10560
     },
     "rowEnvs": {
       "kind": "title1",
@@ -315,7 +342,10 @@
     "TabSettingsBrowser.dc.html",
     "Settings.dc.html",
     "SettingsUpdates.dc.html",
-    "SettingsRollback.dc.html",
+    "SettingsChannelRc.dc.html",
+    "SettingsGoBack.dc.html",
+    "SettingsUpToDate.dc.html",
+    "SettingsStableAfterRc.dc.html",
     "WhatsNew.dc.html",
     "ConnectEnv.dc.html",
     "EnvSettings.dc.html",

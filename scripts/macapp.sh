@@ -5,6 +5,10 @@
 set -euo pipefail
 
 version=$1
+# The bundle wants numbers only: a release candidate (v1.2.3-rc.N) is 1.2.3
+# there; the hub knows its full version.
+plain=${version#v}
+plain=${plain%%-*}
 out=$2
 dir=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
@@ -29,8 +33,8 @@ cat >"$app/Contents/Info.plist" <<PLIST
 	<key>CFBundleExecutable</key><string>claude-mux</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>${version#v}</string>
-	<key>CFBundleVersion</key><string>${version#v}</string>
+	<key>CFBundleShortVersionString</key><string>${plain}</string>
+	<key>CFBundleVersion</key><string>${plain}</string>
 	<key>LSMinimumSystemVersion</key><string>11.0</string>
 	<key>NSHighResolutionCapable</key><true/>
 </dict>

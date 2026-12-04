@@ -31,8 +31,9 @@ type hubState struct {
 
 // Settings are the hub's settings, set in the page.
 type Settings struct {
-	CheckUpdates bool `json:"checkUpdates"`
-	EveryDays    int  `json:"everyDays"`
+	CheckUpdates bool   `json:"checkUpdates"`
+	EveryDays    int    `json:"everyDays"`
+	Channel      string `json:"channel,omitempty"` // stable (also "") or rc (channels.go)
 	// StartupMessage is the global message: every tab gets it, before its
 	// own, when its claude starts again. Off unless set.
 	StartupMessage backend.StartupMessage `json:"startupMessage"`
@@ -44,6 +45,9 @@ type Settings struct {
 const maxStartupMessage = 4000
 
 func (s Settings) validate() error {
+	if s.Channel != "" && s.Channel != ChannelStable && s.Channel != ChannelRC {
+		return fmt.Errorf("no update channel %q", s.Channel)
+	}
 	if s.EveryDays < 1 || s.EveryDays > 365 {
 		return errors.New("check every 1 to 365 days")
 	}
