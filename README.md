@@ -1,9 +1,9 @@
 # claude-mux
 
-One window for all your Claude Code sessions, and Codex's, and a terminal
-or two. Tabs on the left, the live terminal on the right, and a glyph on
-every tab that tells you what runs there and whether it is working, done,
-or waiting for you.
+One window for your Claude Code sessions, terminals and browser tabs, in
+one tree. Tabs on the left, the live terminal or page on the right, and a
+glyph on every tab that tells you what runs there and whether it is
+working, done, or waiting for you.
 
 The tabs can run on this machine, on SSH hosts, in Docker containers and in
 WSL, all in the same window. A tab stays until you close it: quit the app,
@@ -20,8 +20,8 @@ claude-mux is two programs.
 
 - The **hub** is the app you start. It shows the window and remembers your
   environments and settings.
-- A **backend** runs your tabs: one `claude`, `codex` or shell per tab,
-  each in its own terminal. There is one backend per environment, and the hub starts it
+- A **backend** runs your tabs: one `claude` or shell per tab, each in its
+  own terminal, and it reaches the pages of browser tabs. There is one backend per environment, and the hub starts it
   there: as its own child on this machine, or through `ssh`, `docker exec`
   or `wsl.exe` elsewhere. It talks to it over that one connection, with no
   ports opened anywhere.
@@ -45,11 +45,8 @@ there if it is missing.
 [hooks](https://docs.claude.com/en/docs/claude-code/hooks). Claude Code runs
 them on every event: a prompt sent, a tool used, a permission asked, a turn
 finished. Each hook tells the backend, the backend tells the page, and the
-glyph changes. Codex gets the same kind of
-[hooks](https://learn.chatgpt.com/docs/hooks), for its session only; Codex
-asks you once, on the first Codex tab on a machine, to trust them (choose
-*Trust all and continue*). A terminal needs no hooks: whatever runs in its
-foreground is running.
+glyph changes. A terminal needs no hooks: whatever runs in its foreground
+is running.
 
 ```mermaid
 flowchart LR
@@ -59,12 +56,12 @@ flowchart LR
 **How tabs come back.** A backend lives only as long as its connection.
 When the hub quits, or an SSH connection drops, the backend hangs up its
 claudes, the way closing a terminal window does. It keeps the list of tabs.
-On the next start it opens each tab again with `claude --resume` (or
-`codex resume`), so the conversation continues; a terminal gets a new
+On the next start it opens each tab again with `claude --resume`, so the
+conversation continues; a terminal gets a new
 shell, in the folder the old one was in. What was running inside the old process
 (background tasks, watchers, dev servers) is gone. A startup message,
 sent as the first prompt each time a claude starts again, can say so or
-restart a watcher: one for every tab (Settings › Tabs), and each tab's own
+restart a watcher: one for every Claude tab (Settings › General › Tabs), and each tab's own
 (New tab and Tab settings), which comes after it. Switched on empty, it
 starts with a message saying claude was restarted, which you can change.
 
@@ -91,43 +88,58 @@ back.
 
 ## Using it
 
-- **New tab**: the **+** at the top of the sidebar offers New Claude, New
-  Codex and New terminal, next to the selected tab; ⌥N makes the kind you
-  made last. Right-click an environment or a group for one inside it. It
-  asks for a name and a directory (Tab completes it, from that
-  environment). An agent's startup message and arguments repeat your last
-  tab of that kind; the frequent flags are checkboxes
-  (`--dangerously-skip-permissions`, `--chrome` for Claude;
-  `--approve-for-me`, `--search` for Codex). Starting an agent that isn't
-  installed there offers its official installer.
-- **The glyph**: its shape is what runs (Claude a rounded rectangle with
-  eyes, Codex a circle, a terminal a triangle), its colour how it is:
-  - blue: working (a terminal: a command is running)
+- **New tab**: the **+** at the top of the sidebar offers New Claude (⌥N),
+  New terminal (⌥T), New browser tab (⌥B) and New group (⇧⌥N), next to
+  the selected tab; the keys work without the menu, and ⌘T makes the kind
+  you made last. Right-click an environment or a group for one inside it.
+  - **Claude** asks for a name and a directory (Tab completes it, from
+    that environment). The startup message and the `claude` arguments
+    repeat your last Claude tab; `--dangerously-skip-permissions` and
+    `--chrome` are checkboxes. Starting claude where it isn't installed
+    offers its official installer.
+  - **Terminal**: a name and a directory; it opens your login shell, or a
+    command you set in Tab settings (`make watch`).
+  - **Browser tab**: a name and an address, opened **from the tab's
+    environment**: in an SSH or Docker environment `localhost` is that
+    machine's, so a dev server there needs no port forwarding. Back
+    (⌘[), forward (⌘]), reload (⌘R), the address and Open in your
+    default browser are on the line above the page.
+- **claude typed in a terminal tab** makes the tab Claude's while it runs:
+  its glyph, states, notifications and name. claude-mux didn't start that
+  claude, so it does what it can: the terminal carries the tab's hooks
+  (through a small `claude` wrapper first on its PATH), and without them
+  the tab is working while claude prints and ready when it is quiet.
+- **The glyph**: its shape is what runs (Claude a circle, a terminal and a
+  browser tab their icons), its colour how it is:
+  - blue: working (a terminal: a command is running; a page: loading)
   - green: ready for your next prompt
-  - grey: a terminal at its prompt, or a Codex tab before its first prompt
-  - a halo: look at me. Green: finished while you weren't looking, until
-    you open it; amber: needs you (a permission prompt or a question)
-  - an outline: exited, and Enter in its terminal starts it again
+  - grey: a terminal at its prompt, a page loaded
+  - a halo: look at me. Green: finished, or changed, while you weren't
+    looking, until you open it; amber: needs you (a permission prompt or a
+    question)
+  - dim grey: exited, and Enter in its terminal starts it again
 
   A folded group shows its most urgent tab's state as a dot. The window
-  title and the Dock icon count the agent tabs that wait; terminals never
-  notify.
-- **Tab settings** (… above the terminal, ⌘I, or right-click a tab): its
-  directory, startup message and arguments. Saving a new directory or
-  arguments restarts its claude, and the conversation continues; a new
-  startup message waits for the tab's next start. A terminal has only its
-  directory.
+  title and the Dock icon count the Claude tabs that wait; terminals and
+  pages never notify.
+- **Tab settings** (… above the terminal, ⌘I, or right-click a tab): for
+  Claude its directory, startup message and arguments, for a terminal its
+  directory and shell, for a browser tab its address. Saving a new
+  directory, arguments or shell restarts the tab (claude continues its
+  conversation); a new startup message waits for the tab's next start.
 - **Renaming** a tab: F2, a double-click, Rename, or its name in Tab
   settings. A Claude tab's new name goes to claude as `/rename` once it is
-  ready for a prompt (anything half-typed in its prompt is cleared).
-- **Right-click** any row for what it can do. A tab: Tab settings,
-  Rename, Duplicate, Move to…, Restart, Close. A group: New Claude, Codex
-  or terminal, New group, Rename, Collapse, Delete. An environment: New
-  Claude, Codex or terminal, New group, Reconnect, Environment settings,
-  Remove. The Menu key or ⇧F10 opens it
+  ready for a prompt (anything half-typed in its prompt is cleared), and
+  so does a terminal's while a claude typed there has its hooks; claude's
+  own name for the session comes back to the tab.
+- **Right-click** any row for what it can do. A tab: Tab settings, Rename,
+  Duplicate, Move to…, then Restart (Restart shell; for a browser tab
+  Reload, Copy address, Open in default browser), Close. A group: the New
+  items, Rename, Collapse, Delete. An environment: the New items,
+  Reconnect, Environment settings, Remove. The Menu key or ⇧F10 opens it
   from the keyboard.
 - **Groups** hold tabs and other groups, as deep as you like. Make one
-  from a right-click or Jump; it starts
+  with ⇧⌥N, from the + menu, a right-click or Jump; it starts
   named "New group" for you to type over, and Esc takes it back. Fold
   groups and environments by their chevrons. Rename them with F2 or a
   double-click. Deleting a group moves what it held up a level; no tab is
@@ -141,8 +153,14 @@ back.
   app that is the file's own path; elsewhere the file is copied to the
   tab's environment first, so this works on SSH hosts and in containers
   too.
-- **Tab rows** (Settings › Appearance): Compact, the default, shows only
-  each tab's name; Detailed adds its directory under it.
+- **Tab rows** (Settings › General): Compact, the default, shows only
+  each tab's name; Detailed adds its directory, or a page's address,
+  under it. Drag the sidebar's right edge to make it wider (200–480 px);
+  double-click it to reset.
+- **Updates** (Settings › Updates): checks daily or weekly, or when you
+  ask. The two versions before the current one are kept: if something
+  broke after an update, Go back… restarts on one of them, with your tabs
+  as they are, and pauses automatic updates.
 - **Environments**: **Connect environment**, under the last one, adds one.
   You can add:
   - an SSH host (it must accept your key without a password prompt)
@@ -155,17 +173,16 @@ back.
 
   | Key | Does |
   |---|---|
-  | ⌘K (Ctrl+K) | jump to a tab |
-  | ⌥1–9 | go to tab 1–9 |
-  | ⌥↑ / ⌥↓ | previous / next tab |
-  | ⌥J | next tab that waits for you |
-  | ⌥N | new tab of the kind you made last, next to this one |
+  | ⌥N / ⌥T / ⌥B | New Claude / terminal / browser tab, next to this one |
   | ⇧⌥N | new group next to this one |
+  | ⌘T | a new tab of the kind you made last |
+  | ⌘K | jump to a tab, or an action |
   | ⌘I | Tab settings |
   | ⌘W | close the tab (asks first, unless Settings say not to) |
   | ⌘1–8, ⌘9 | go to tab 1–8, the last tab |
   | ⌃Tab / ⌃⇧Tab | next / previous tab |
-  | ⌘K | jump to a tab, or an action |
+  | ⌘⇧↑ / ⌘⇧↓ | move a row up / down in its group |
+  | ⌘R, ⌘[ / ⌘], ⇧⌘C | a browser tab: reload, back / forward, copy the address |
   | ↑↓←→, Enter, F2, ⌫ | in the sidebar: move, fold, open, rename or delete a group |
   | Menu key, ⇧F10 | in the sidebar: the row's menu |
   | ⌘N | a new window: another tab on another screen |

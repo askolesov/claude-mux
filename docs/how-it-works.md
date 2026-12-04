@@ -11,14 +11,16 @@ the window down to a claude process, then covers each part in turn.
 3. [Connecting an environment](#connecting-an-environment)
 4. [Tabs: the backend](#tabs-the-backend)
 5. [Status from hooks](#status-from-hooks)
-6. [Stopping, restarting, resuming](#stopping-restarting-resuming)
-7. [The page](#the-page)
-8. [The window](#the-window)
-9. [Updates](#updates)
-10. [Files and locks](#files-and-locks)
-11. [Security](#security)
-12. [Building and releasing](#building-and-releasing)
-13. [Limits](#limits)
+6. [Terminal tabs, and claude typed in one](#terminal-tabs-and-claude-typed-in-one)
+7. [Browser tabs](#browser-tabs)
+8. [Stopping, restarting, resuming](#stopping-restarting-resuming)
+9. [The page](#the-page)
+10. [The window](#the-window)
+11. [Updates](#updates)
+12. [Files and locks](#files-and-locks)
+13. [Security](#security)
+14. [Building and releasing](#building-and-releasing)
+15. [Limits](#limits)
 
 ## The pieces
 
@@ -125,6 +127,8 @@ The hub's own API is `/hub/...`:
 | `POST /hub/environments/:name/reconnect` | start that backend again |
 | `PUT /hub/settings` | every hub setting at once (the page's own, too) |
 | `POST /hub/update/check`, `/apply` | updates; apply streams its progress as JSON lines |
+| `POST /hub/update/back` | `{version}`: restart on a kept earlier version, streaming like apply |
+| `POST /hub/browse` | `{env, url}`: the address a browser tab's frame shows, on the page proxy for that origin |
 | `POST /hub/pick-folder` | the system's folder picker on this machine, for the local New tab |
 | `POST /hub/open-log` | opens `hub.log` |
 
@@ -134,7 +138,7 @@ And a backend's, under `/env/<name>`:
 |---|---|
 | `GET /api/state`, `GET /api/events` | the tabs, claude's path and version, the default directory; SSE on every change, which the hub follows |
 | `POST /api/sessions` | new tab |
-| `PUT /api/sessions/:id` | Tab settings: directory, args, startup message |
+| `PUT /api/sessions/:id` | Tab settings: directory, args, startup message; a terminal's shell; a browser tab's address |
 | `PUT /api/global-message` | the global startup message, from the hub on every change |
 | `POST /api/groups`, `PUT /api/groups/:id`, `DELETE /api/groups/:id` | new group, rename, delete (its contents move up) |
 | `PUT /api/nodes/:id/place` | move a tab or a group: `{parent, before \| after}` |
@@ -142,7 +146,8 @@ And a backend's, under `/env/<name>`:
 | `GET /api/sessions/:id/term` | the terminal, a WebSocket |
 | `POST /api/sessions/:id/files` | a file dropped or pasted into the tab, as JSON with base64 data; answers its path |
 | `GET /api/dirs?prefix=` | the directories a typed path could go on to, for New tab |
-| `POST /api/claude/check`, `/api/claude/install` | look for claude again; run the official installer, streaming its output |
+| `POST /api/agents/claude/check`, `/install` | look for claude again; run the official installer, streaming its output |
+| `GET /api/dial?addr=host:port` | 101, then the stream carries a TCP connection to that address as the environment sees it (browser tabs) |
 
 ## Connecting an environment
 
@@ -299,14 +304,88 @@ stateDiagram-v2
 
 Reaching ready, needs you or exited marks the tab unseen until the page
 shows it. The hook payload's `session_id` is kept as the tab's
-`claudeSessionId`: that is how a tab knows which conversation to resume,
+`agentSessionId`: that is how a tab knows which conversation to resume,
 including after `/clear` starts a new one.
 
-The page shows each status as a dot: blue working, green ready, hollow
-exited or stopped. A ring means "look at me": amber needs you, green
-finished unseen. `stopped` is a tab the backend
+The page shows each status as the glyph's colour: blue working, green
+ready, dim grey exited or stopped. A halo means "look at me": amber needs
+you, green finished unseen. `stopped` is a tab the backend
 loaded from `backend.json` but couldn't start yet, usually because claude
 isn't installed.
+
+## Terminal tabs, and claude typed in one
+
+A tab has a kind: `claude`, `terminal` or `browser`. A terminal tab runs
+your login shell (PowerShell on Windows), or the command in its Tab
+settings' Shell, run by it. It has no hooks: every second
+`checkTerminals` (`terminal.go`) reads the pty's foreground process group.
+The shell itself is idle; anything else is working; a command that
+finished while the tab wasn't shown makes it unseen (not in the shell's
+first 3 s, when the profile's commands run). At the prompt it also reads
+the shell's folder, so a new shell starts there.
+
+When the foreground is a claude (the native binary or the npm package's
+`cli.js`), the tab shows Claude's glyph and states until the shell is back
+(`inshell.go`). claude-mux didn't start it, so it is best effort:
+
+- Every terminal's environment has the tab's `CLAUDE_MUX_HOOK`, the hooks
+  file (`CLAUDE_MUX_HOOKS`) and `<state>/shim` first on its `PATH`. The
+  shim's `claude` takes itself off the PATH and runs the real one with
+  `--settings <hooks file>`, so a claude typed there sends the tab its
+  hooks: Claude's statuses, its session id, `/rename`, and its name back
+  from `claude agents`.
+- A login shell's profile may put folders before the shim (macOS
+  `path_helper`, an rc file adding `~/.local/bin`). For zsh the terminal
+  starts with `ZDOTDIR=<state>/zsh`, whose files read the user's own
+  (from their `ZDOTDIR` or home, following a user file that moves it) and
+  then put the shim first again and give zsh its `ZDOTDIR` back, as
+  editors' shell integrations do. Bash and fish get the shim only.
+- Without hooks (claude asks to trust a new folder before it runs any;
+  the shim wasn't first), the tab is working while claude prints and
+  ready after 2 s of quiet.
+
+## Browser tabs
+
+A browser tab is a node with an address and no process. The page shows it
+in a frame, and the address is opened **from the tab's environment**, so
+`localhost` in an SSH or Docker environment is that machine's
+(`internal/hub/browse.go`):
+
+```mermaid
+sequenceDiagram
+    participant F as frame (127.0.0.1:54321)
+    participant P as page proxy (hub)
+    participant B as backend (over ssh)
+    participant S as dev server (localhost:3000 there)
+    F->>P: GET /app
+    P->>B: new yamux stream, GET /api/dial?addr=localhost:3000
+    B->>S: TCP connect
+    B-->>P: 101, then the connection's bytes
+    P->>S: GET /app (Host: localhost:3000)
+    S-->>F: the page, with the agent added
+```
+
+- The hub serves every page origin (scheme, host, port) an environment's
+  tabs open on a loopback port of its own, so the page keeps an origin of
+  its own: absolute paths, cookies and WebSockets (a dev server's hot
+  reload) work as on the real address. https addresses are fetched over
+  TLS, checked as usual.
+- The proxy sends the real `Host` (dev servers check it), refuses any
+  other `Host` than its own address (DNS rebinding), drops
+  `X-Frame-Options` and `Content-Security-Policy` (the tab is a frame,
+  and the policy would block the agent), brings redirects to the real
+  origin back to itself, and drops a cookie's `Domain` and `Secure`.
+- HTML gets `page-agent.js` first in its head. The frame is another
+  origin, which the window can't look into: the agent posts the page's
+  address, title and loading state to the window, does back, forward,
+  reload and stop for it, and hands on claude-mux's keys (⌘K, ⌘W, ⌘R,
+  ⌥N…) pressed while the page has the focus. The window takes messages
+  only from its own frames.
+- The address line shows the real address. Typing one and pressing Enter
+  makes it the tab's address. A page that loads again by itself while
+  another tab is shown (a dev server reloaded it) gets the green halo.
+- Open in default browser opens the real address for this machine, and
+  the proxy's for another environment, which works while claude-mux runs.
 
 ## Stopping, restarting, resuming
 
@@ -477,6 +556,22 @@ notification per version. Development builds never check.
    app). It resumes every tab, and each environment gets the new version's
    backend when it connects.
 
+**Going back** (Settings › Updates):
+
+- Before installing, an update copies the running version to
+  `<state>/versions/<version>/` (the `.app`, or the binary) with
+  `kept.json` (its version and when it was installed). The two most
+  recently installed stay; older ones are removed.
+- *Go back…* asks first, then puts a kept copy in place the same way an
+  update does (`replaceDir`, `replaceFile`) and restarts into it: never a
+  download. It keeps the version it leaves, and turns automatic checks
+  off, so that version isn't installed again behind your back.
+- A state file is refused by a version older than the one that wrote it
+  (`migrate.ErrNewer`). After going back, such a file is read from the
+  copy kept when the newer version upgraded it, `<file>.v<N>.bak`, and the
+  newer one moves to `<file>.newer`. Without that copy the old error
+  stands.
+
 ## Files and locks
 
 Both state files carry a `version`. Every change to a file's shape is a
@@ -548,6 +643,9 @@ Anything that reaches a backend can start processes as you, so:
   - a write whose body isn't JSON (a cross-site form post)
 - the WebSockets (terminals and `/hub/ws`) keep gorilla's default origin
   check
+- a browser tab's page proxy listens on loopback and answers only its own
+  address as `Host`; it reaches what the environment can reach, as
+  `ssh -L` would
 - backends listen on no port for the API. The hook port is loopback, and
   needs a token that is new on every start, so another user of a shared
   host can't post statuses.
@@ -610,7 +708,12 @@ A `v*` tag runs `release.yml`:
   environment or WSL.
 - Each environment has its own claude, login and `~/.claude`. A
   conversation can't move between environments.
-- Only claudes claude-mux started are shown. claude in other terminals is
-  left alone.
+- Only claudes claude-mux started, or typed in its terminal tabs, are
+  shown. claude in other terminals is left alone. A claude typed in a
+  terminal tab can't be resumed by claude-mux, and without its hooks its
+  states are a guess from its output.
+- A browser tab's page is a frame on a loopback port: a site that needs
+  its own origin for sign-in (OAuth redirects to the real address) may
+  have to be opened in the default browser.
 - Claude Code picks its own colours (`/theme`). With a light terminal
   theme, its light theme reads better.
