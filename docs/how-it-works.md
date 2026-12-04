@@ -12,15 +12,16 @@ the window down to a claude process, then covers each part in turn.
 4. [Tabs: the backend](#tabs-the-backend)
 5. [Status from hooks](#status-from-hooks)
 6. [Terminal tabs, and claude typed in one](#terminal-tabs-and-claude-typed-in-one)
-7. [Browser tabs](#browser-tabs)
-8. [Stopping, restarting, resuming](#stopping-restarting-resuming)
-9. [The page](#the-page)
-10. [The window](#the-window)
-11. [Updates](#updates)
-12. [Files and locks](#files-and-locks)
-13. [Security](#security)
-14. [Building and releasing](#building-and-releasing)
-15. [Limits](#limits)
+7. [Tabs from inside a tab](#tabs-from-inside-a-tab)
+8. [Browser tabs](#browser-tabs)
+9. [Stopping, restarting, resuming](#stopping-restarting-resuming)
+10. [The page](#the-page)
+11. [The window](#the-window)
+12. [Updates](#updates)
+13. [Files and locks](#files-and-locks)
+14. [Security](#security)
+15. [Building and releasing](#building-and-releasing)
+16. [Limits](#limits)
 
 ## The pieces
 
@@ -337,6 +338,29 @@ effort:
   `/rename`, and its name back from `claude agents`.
 - Without hooks the tab is working while claude prints and ready after
   2 s of quiet.
+
+## Tabs from inside a tab
+
+`claude-mux-backend tab …` (`tabcmd.go`) manages the tabs of the
+environment it runs in: `list`, `new` (Claude, terminal or browser; next to
+the tab it runs in unless `--group` or `--top`), `close`, `rename`, `send`
+(types text, then Enter on its own) and `screen` (the last lines the tab
+printed, escapes taken out). A tab is named by its id, by its name when
+only one tab has it, or `self`.
+
+- It reaches its own backend through the hook port: every tab's
+  environment has `CLAUDE_MUX_HOOK` (loopback, the token that is new on
+  every start, the tab's id) and `CLAUDE_MUX_BIN`, the backend's path. The
+  port serves the commands under `/cli/<token>/` (`cli.go`). So it works
+  the same on this machine, an SSH host or in a container, and only for
+  that environment's tabs: there is no way from one environment into
+  another.
+- Every Claude tab starts with `--plugin-dir <state>/plugin`, a plugin
+  named `mux` written on each backend start (`plugin.go`), loaded for that
+  session only. Its one skill, `tabs`, describes the commands; a skill
+  loads only when a request needs it. A claude typed in a terminal tab gets
+  the path as `CLAUDE_MUX_PLUGIN`, for `claude --plugin-dir
+  "$CLAUDE_MUX_PLUGIN"`.
 
 ## Browser tabs
 
@@ -661,7 +685,10 @@ Anything that reaches a backend can start processes as you, so:
   `ssh -L` would
 - backends listen on no port for the API. The hook port is loopback, and
   needs a token that is new on every start, so another user of a shared
-  host can't post statuses.
+  host can't post statuses or use the tab commands. A process inside a
+  tab inherits the token, so it can manage that environment's tabs (and
+  only those), as a claude there can; claude's own permission prompts
+  apply to the commands it runs.
 - remote environments are reached only with your own ssh, docker or WSL,
   with `BatchMode=yes`, so a host that wants a password fails instead of
   waiting for one

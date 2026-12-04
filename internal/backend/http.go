@@ -72,6 +72,7 @@ func NewHookHandler(m *Manager, token string) http.Handler {
 		}
 		respond(c, nil, m.ApplyHook(c.Param("id"), p))
 	})
+	cliRoutes(r, m, token)
 	return r
 }
 

@@ -1,6 +1,7 @@
 // claude-mux-backend runs Claude Code sessions in the environment it runs in
 // and serves them to the claude-mux hub over its stdin and stdout. The hub
-// starts it; `claude-mux-backend hook` is the command claude's hooks run.
+// starts it; `claude-mux-backend hook` is the command claude's hooks run,
+// and `claude-mux-backend tab` manages the tabs from inside one.
 package main
 
 import (
@@ -16,6 +17,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "hook" {
 		backend.Hook()
 		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "tab" {
+		os.Exit(backend.Tab(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	home, _ := os.UserHomeDir()
 	stateDir := flag.String("state", filepath.Join(home, ".claude-mux"), "where sessions, saved conversations and the hooks file are kept")

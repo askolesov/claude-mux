@@ -19,10 +19,19 @@ import (
 //     the tab Claude's, working while it prints and ready when it is quiet
 //     (checkTerminals).
 
-// terminalEnv is what a terminal tab adds to its environment so that a
-// claude typed there can reach the tab.
-func (m *Manager) terminalEnv(id string) []string {
-	return []string{"CLAUDE_MUX_ID=" + id, "CLAUDE_MUX_HOOK=" + m.hookURL + "/" + id, "CLAUDE_MUX_HOOKS=" + m.hooksFile}
+// tabEnv is what every tab adds to its environment: its id and hook
+// address, so that its claude, or a claude typed there, reaches the tab;
+// the hooks file and the plugin, for a claude typed in a terminal; and this
+// backend, for the tab commands (tabcmd.go).
+func (m *Manager) tabEnv(id string) []string {
+	env := []string{"CLAUDE_MUX_ID=" + id, "CLAUDE_MUX_HOOK=" + m.hookURL + "/" + id, "CLAUDE_MUX_HOOKS=" + m.hooksFile}
+	if m.exe != "" {
+		env = append(env, "CLAUDE_MUX_BIN="+m.exe)
+	}
+	if m.plugin != "" {
+		env = append(env, "CLAUDE_MUX_PLUGIN="+m.plugin)
+	}
+	return env
 }
 
 // isClaude reports whether a command line runs claude: the native binary

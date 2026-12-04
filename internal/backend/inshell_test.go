@@ -54,10 +54,10 @@ func TestClaudeInTerminalHooksWin(t *testing.T) {
 	}
 }
 
-func TestTerminalEnv(t *testing.T) {
-	m := &Manager{hookURL: "http://h", hooksFile: "/s/hooks.json"}
-	env := strings.Join(m.terminalEnv("t1"), "\n")
-	for _, want := range []string{"CLAUDE_MUX_ID=t1", "CLAUDE_MUX_HOOK=http://h/t1", "CLAUDE_MUX_HOOKS=/s/hooks.json"} {
+func TestTabEnv(t *testing.T) {
+	m := &Manager{hookURL: "http://h", hooksFile: "/s/hooks.json", exe: "/b/claude-mux-backend", plugin: "/s/plugin"}
+	env := strings.Join(m.tabEnv("t1"), "\n")
+	for _, want := range []string{"CLAUDE_MUX_ID=t1", "CLAUDE_MUX_HOOK=http://h/t1", "CLAUDE_MUX_HOOKS=/s/hooks.json", "CLAUDE_MUX_BIN=/b/claude-mux-backend", "CLAUDE_MUX_PLUGIN=/s/plugin"} {
 		if !strings.Contains(env, want) {
 			t.Errorf("no %s in %s", want, env)
 		}

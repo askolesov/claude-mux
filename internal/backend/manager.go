@@ -32,6 +32,8 @@ var (
 type Manager struct {
 	stateFile  string
 	hooksFile  string
+	exe        string // this backend, for the tab commands (CLAUDE_MUX_BIN)
+	plugin     string // the claude-mux plugin's folder, "" if it couldn't be written (plugin.go)
 	hookURL    string // the hook port's base, ".../hook/<token>"; a session adds its id
 	defaultCwd string // where a new tab starts when New tab names no directory
 
@@ -69,6 +71,7 @@ func NewManager(stateDir, hookURL, exe, defaultCwd string, global, old StartupMe
 	if err := writeHookSettings(m.hooksFile, exe); err != nil {
 		return nil, err
 	}
+	m.exe, m.plugin = exe, writePlugin(stateDir)
 	if err := m.load(stateDir, stateSteps(old)); err != nil {
 		return nil, err
 	}
@@ -223,11 +226,7 @@ func (m *Manager) Start(id string) error {
 	// FORCE_HYPERLINK: claude marks its links as terminal hyperlinks (OSC 8),
 	// which stay one link when claude breaks them over several lines.
 	env := append(childEnv(), "TERM=xterm-256color", "COLORTERM=truecolor", "FORCE_HYPERLINK=1")
-	if s.Kind.agent() {
-		env = append(env, "CLAUDE_MUX_ID="+s.ID, "CLAUDE_MUX_HOOK="+m.hookURL+"/"+s.ID)
-	} else {
-		env = append(env, m.terminalEnv(s.ID)...)
-	}
+	env = append(env, m.tabEnv(s.ID)...)
 	if err := s.start(path, args, env, func() {
 		s.mu.Lock()
 		again := s.restarting
@@ -269,7 +268,11 @@ func (m *Manager) command(s *Session) (string, []string, error) {
 	if agent == "" {
 		return "", nil, errNoAgent(kind)
 	}
-	args := append([]string{"--settings", m.hooksFile, "--name", name}, tabArgs...)
+	args := []string{"--settings", m.hooksFile, "--name", name}
+	if m.plugin != "" {
+		args = append(args, "--plugin-dir", m.plugin)
+	}
+	args = append(args, tabArgs...)
 	s.mu.Lock()
 	s.pendingName, s.renamedAt = "", time.Time{} // --name carries it
 	s.mu.Unlock()
