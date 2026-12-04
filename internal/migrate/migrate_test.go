@@ -56,3 +56,21 @@ func TestSave(t *testing.T) {
 		t.Error("saved what JSON can't hold")
 	}
 }
+
+func TestLoadNewerFallsBackToItsBackup(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "x.json")
+	steps := []Step{func(map[string]any) error { return nil }}
+	_ = os.WriteFile(path, []byte(`{"version":2,"new":true}`), 0o600)
+	if _, _, err := Load(path, steps); !errors.Is(err, ErrNewer) {
+		t.Fatalf("no backup: %v", err)
+	}
+	_ = os.WriteFile(path+".v1.bak", []byte(`{"version":1,"old":true}`), 0o600)
+	data, _, err := Load(path, steps)
+	if err != nil || string(data) != `{"version":1,"old":true}` {
+		t.Fatalf("%s %v", data, err)
+	}
+	if kept, _ := os.ReadFile(path + ".newer"); string(kept) != `{"version":2,"new":true}` {
+		t.Errorf("newer file: %s", kept)
+	}
+}

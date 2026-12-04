@@ -55,6 +55,9 @@ func (s Settings) validate() error {
 
 type updateState struct {
 	LastCheck time.Time `json:"lastCheck,omitzero"`
+	// Installed is when each version was installed by an update or by
+	// going back (keep.go), for Settings › Updates.
+	Installed map[string]time.Time `json:"installed,omitempty"`
 }
 
 // store keeps hub.json, written whole on every change.

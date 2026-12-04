@@ -45,6 +45,7 @@ func (h *Hub) Handler() http.Handler {
 	hub.PUT("/settings", hh.setSettings)
 	hub.POST("/update/check", hh.checkUpdate)
 	hub.POST("/update/apply", hh.applyUpdate)
+	hub.POST("/update/back", hh.goBack)
 	hub.POST("/browse", hh.browse)
 
 	r.Any("/env/:name/*path", hh.toEnv)
@@ -163,6 +164,19 @@ func (hh handler) checkUpdate(c *gin.Context) {
 func (hh handler) applyUpdate(c *gin.Context) {
 	out := stream.NewLines(c)
 	out.End(hh.hub.updates.Apply(func(step string) { out.Send(gin.H{"step": step}) }))
+}
+
+// goBack restarts the hub on an earlier version it kept (keep.go),
+// streaming its progress like applyUpdate.
+func (hh handler) goBack(c *gin.Context) {
+	var req struct {
+		Version string `json:"version" binding:"required"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	out := stream.NewLines(c)
+	out.End(hh.hub.updates.GoBack(req.Version, func(step string) { out.Send(gin.H{"step": step}) }))
 }
 
 // browse answers where a browser tab shows an address of its environment:

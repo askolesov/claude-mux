@@ -55,6 +55,11 @@ func Version(doc map[string]any) int {
 // Load reads path and upgrades it, saying whether it did; the caller then
 // writes the upgraded file back. The old one is kept as path.v<version>.bak
 // first, so a step that went wrong loses nothing. A missing file is nil.
+//
+// A file a newer claude-mux wrote, after going back to an earlier version
+// (Settings › Updates), is read from the copy that newer one kept when it
+// upgraded the file, path.v<len(steps)>.bak: what was there before the
+// update. The newer file moves aside to path.newer.
 func Load(path string, steps []Step) ([]byte, bool, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -64,6 +69,14 @@ func Load(path string, steps []Step) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	out, changed, err := Upgrade(data, steps)
+	if errors.Is(err, ErrNewer) {
+		bak := fmt.Sprintf("%s.v%d.bak", path, len(steps))
+		if old, rerr := os.ReadFile(bak); rerr == nil {
+			if rerr = os.Rename(path, path+".newer"); rerr == nil {
+				return Upgrade(old, steps)
+			}
+		}
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("%s: %w", path, err)
 	}

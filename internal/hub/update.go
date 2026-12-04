@@ -23,12 +23,16 @@ const latestRelease = "https://api.github.com/repos/askolesov/claude-mux/release
 
 // UpdateView is what the page sees of updates.
 type UpdateView struct {
-	Dev       bool      `json:"dev"` // a development build, which doesn't update
+	Dev       bool      `json:"dev"`     // a development build, which doesn't update
+	Current   string    `json:"current"` // this version
 	LastCheck time.Time `json:"lastCheck,omitzero"`
 	Latest    string    `json:"latest,omitempty"` // the newest release, when newer than this one
-	Error     string    `json:"error,omitempty"`  // why the last check failed
-	Step      string    `json:"step,omitempty"`   // while updating
+	Notes     []string  `json:"notes,omitempty"`  // the first lines of its release notes
+	NotesURL  string    `json:"notesUrl,omitempty"`
+	Error     string    `json:"error,omitempty"` // why the last check failed
+	Step      string    `json:"step,omitempty"`  // while updating
 	Updating  bool      `json:"updating,omitempty"`
+	Kept      []Kept    `json:"kept"` // earlier versions to go back to (keep.go)
 }
 
 // updater checks GitHub for a newer release, every few days if the
@@ -36,11 +40,14 @@ type UpdateView struct {
 type updater struct {
 	st       *store
 	dir      string // downloads
+	keepDir  string // earlier versions, to go back to (keep.go)
 	current  string
 	onChange func()
 
 	mu       sync.Mutex
 	latest   string
+	notes    []string
+	notesURL string
 	err      string
 	step     string
 	updating bool
@@ -49,7 +56,7 @@ type updater struct {
 }
 
 func newUpdater(st *store, stateDir, current string, onChange func()) *updater {
-	return &updater{st: st, dir: filepath.Join(stateDir, "update"),
+	return &updater{st: st, dir: filepath.Join(stateDir, "update"), keepDir: filepath.Join(stateDir, "versions"),
 		current: current, onChange: onChange, restart: make(chan struct{})}
 }
 
@@ -67,8 +74,8 @@ func (u *updater) View() UpdateView {
 	kept := u.st.get()
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return UpdateView{Dev: u.dev(), LastCheck: kept.Update.LastCheck, Latest: u.latest,
-		Error: u.err, Step: u.step, Updating: u.updating}
+	return UpdateView{Dev: u.dev(), Current: u.current, LastCheck: kept.Update.LastCheck, Latest: u.latest,
+		Notes: u.notes, NotesURL: u.notesURL, Error: u.err, Step: u.step, Updating: u.updating, Kept: u.kept()}
 }
 
 // loop checks when a check is due: on start, then every hour. A check that
@@ -89,15 +96,15 @@ func (u *updater) Check(ctx context.Context) error {
 	if u.dev() {
 		return errors.New("this is a development build, which doesn't update")
 	}
-	tag, err := fetchLatest(ctx)
+	rel, err := fetchLatest(ctx)
 	u.mu.Lock()
 	u.err = ""
 	if err != nil {
 		u.err = err.Error()
 	} else {
-		u.latest = ""
-		if newer(tag, u.current) {
-			u.latest = tag
+		u.latest, u.notes, u.notesURL = "", nil, ""
+		if newer(rel.Tag, u.current) {
+			u.latest, u.notes, u.notesURL = rel.Tag, notesLines(rel.Body, 2), rel.URL
 		}
 	}
 	u.mu.Unlock()
@@ -108,30 +115,49 @@ func (u *updater) Check(ctx context.Context) error {
 	return err
 }
 
-// fetchLatest is the newest release's tag.
-func fetchLatest(ctx context.Context) (string, error) {
+// release is what the update check reads of a GitHub release.
+type release struct {
+	Tag  string `json:"tag_name"`
+	Body string `json:"body"`
+	URL  string `json:"html_url"`
+}
+
+// notesLines are the first n lines of a release's notes that say
+// something: no headings, no blank lines, list marks taken off.
+func notesLines(body string, n int) []string {
+	var out []string
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "-*•"))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if out = append(out, line); len(out) == n {
+			break
+		}
+	}
+	return out
+}
+
+// fetchLatest is the newest release.
+func fetchLatest(ctx context.Context) (release, error) {
+	var rel release
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestRelease, nil)
 	if err != nil {
-		return "", err
+		return rel, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", err
+		return rel, err
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("GitHub: %s", res.Status)
+		return rel, fmt.Errorf("GitHub: %s", res.Status)
 	}
-	var rel struct {
-		Tag string `json:"tag_name"`
-	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&rel); err != nil {
-		return "", err
-	}
-	return rel.Tag, nil
+	err = json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&rel)
+	return rel, err
 }
 
 // semver reads "v1.2.3".
@@ -190,7 +216,19 @@ func (u *updater) Apply(step func(string)) error {
 		return errors.New("no newer version to update to")
 	}
 	report := func(s string) { u.setStep(s); step(s) }
+	report("keeping " + u.current + " to go back to")
+	if err := u.keepCurrent(); err != nil {
+		// Not a reason to stay on this version: going back just won't offer it.
+		fmt.Fprintln(os.Stderr, "keeping", u.current, "to go back to:", err)
+	}
 	relaunch, err := installRelease(ver, u.dir, report)
+	return u.finish(ver, relaunch, err)
+}
+
+// finish ends an update or a going back to ver: on success it notes when
+// ver was installed, keeps the two newest earlier versions and restarts
+// into ver.
+func (u *updater) finish(ver string, relaunch []string, err error) error {
 	u.mu.Lock()
 	u.updating, u.step = false, ""
 	if err == nil {
@@ -201,6 +239,13 @@ func (u *updater) Apply(step func(string)) error {
 	if err != nil {
 		return err
 	}
+	u.st.change(func(h *hubState) {
+		if h.Update.Installed == nil {
+			h.Update.Installed = map[string]time.Time{}
+		}
+		h.Update.Installed[ver] = time.Now()
+	})
+	u.prune(ver)
 	close(u.restart)
 	return nil
 }
@@ -208,16 +253,9 @@ func (u *updater) Apply(step func(string)) error {
 // installRelease downloads release ver for this machine and puts it where the
 // running hub is, returning the command that starts it.
 func installRelease(ver, dir string, step func(string)) ([]string, error) {
-	exe, err := os.Executable()
-	if err == nil {
-		exe, err = filepath.EvalSymlinks(exe)
-	}
+	exe, bundle, err := runningBuild()
 	if err != nil {
 		return nil, err
-	}
-	if strings.Contains(exe, "/AppTranslocation/") {
-		return nil, errors.New("claude-mux is running from the read-only copy macOS makes of a downloaded app: " +
-			"move claude-mux.app to Applications, open it from there and update again")
 	}
 	asset := "claude-mux-" + runtime.GOOS + "-" + runtime.GOARCH
 	switch runtime.GOOS {
@@ -249,11 +287,9 @@ func installRelease(ver, dir string, step func(string)) ([]string, error) {
 		return nil, fmt.Errorf("unzipping: %s", strings.TrimSpace(string(out)))
 	}
 	app := filepath.Join(unpacked, "claude-mux.app")
-	i := strings.Index(exe, ".app/Contents/MacOS/")
-	if i < 0 { // a bare binary: take the one in the app
+	if bundle == "" { // a bare binary: take the one in the app
 		return append([]string{exe}, args...), replaceFile(filepath.Join(app, "Contents", "MacOS", "claude-mux"), exe)
 	}
-	bundle := exe[:i+len(".app")]
 	if err := replaceDir(app, bundle); err != nil {
 		return nil, err
 	}
