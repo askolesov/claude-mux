@@ -157,32 +157,23 @@ func (m *Manager) Get(id string) (*Session, error) {
 	return nil, errNotFound
 }
 
-// Create opens a tab of a kind in cwd ("~" for home, "" for the default
-// directory), in parent: after a child of it, or at its end. With no name it
-// is named after its directory. A terminal has no startup message and no
-// arguments.
-func (m *Manager) Create(kind Kind, name, parent, after, cwd string, resume ResumeMode, resumeMessage string, args []string) (*Session, error) {
+// Create opens a tab of a kind with its options (Options.normalize), in
+// parent: after a child of it, or at its end. With no name it is named after
+// its directory, or a browser tab after its page's host.
+func (m *Manager) Create(kind Kind, name, parent, after string, o Options) (*Session, error) {
 	if err := kind.valid(); err != nil {
 		return nil, err
 	}
-	if !kind.agent() {
-		resume, resumeMessage, args = ResumeOff, "", nil
-	}
-	if err := resume.valid(); err != nil {
+	o, err := o.normalize(kind, m.defaultCwd)
+	if err != nil {
 		return nil, err
 	}
-	if cwd = expandHome(strings.TrimSpace(cwd)); cwd == "" {
-		cwd = m.defaultCwd
-	}
-	if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
-		return nil, fmt.Errorf("%q is not a directory", cwd)
-	}
 	if name = strings.TrimSpace(name); name == "" {
-		name = filepath.Base(cwd)
+		name = defaultName(kind, o)
 	}
-	s := &Session{ID: newID(), Kind: kind, Name: name, Parent: parent, Cwd: cwd, Args: args, Resume: resume, ResumeMessage: strings.TrimSpace(resumeMessage)}
+	s := &Session{ID: newID(), Kind: kind, Name: name, Parent: parent, Cwd: o.Cwd, Args: o.Args, Resume: o.Resume, ResumeMessage: o.ResumeMessage, Shell: o.Shell, URL: o.URL}
 	m.mu.Lock()
-	err := m.validParent(parent, "")
+	err = m.validParent(parent, "")
 	if err == nil {
 		s.Order, err = m.place(s.ID, parent, "", after)
 	}
@@ -211,6 +202,12 @@ func (m *Manager) Start(id string) error {
 	}
 	if s.running() {
 		return errRunning
+	}
+	if !s.Kind.process() {
+		// A page: nothing runs here until the window opens it.
+		s.setStatus(StatusIdle)
+		m.changes.Notify()
+		return nil
 	}
 	path, args, err := m.command(s)
 	if err != nil {
@@ -260,7 +257,10 @@ func (m *Manager) command(s *Session) (string, []string, error) {
 	kind, name, sid, resume, own, tabArgs := s.Kind, s.Name, s.AgentSessionID, s.Resume, s.ResumeMessage, s.Args
 	s.mu.Unlock()
 	if kind == KindTerminal {
-		path, args := shellCommand()
+		s.mu.Lock()
+		command := s.Shell
+		s.mu.Unlock()
+		path, args := shellCommand(command)
 		return path, args, nil
 	}
 	agent := m.Agent(kind).Path
@@ -402,22 +402,22 @@ func (m *Manager) followName(pid int, name string) {
 	}
 }
 
-// Configure sets what a tab starts with: its directory ("~" for home),
-// startup message and extra arguments, from its next start.
-func (m *Manager) Configure(id, cwd string, resume ResumeMode, resumeMessage string, args []string) error {
-	if err := resume.valid(); err != nil {
-		return err
-	}
-	cwd = expandHome(strings.TrimSpace(cwd))
-	if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
-		return fmt.Errorf("%q is not a directory", cwd)
-	}
+// Configure sets what a tab starts with (Options.normalize), from its next
+// start; a browser tab's new address shows when the window reloads it.
+func (m *Manager) Configure(id string, o Options) error {
 	s, err := m.Get(id)
 	if err != nil {
 		return err
 	}
+	if o.Cwd == "" && s.Kind.process() {
+		return errors.New("type a directory")
+	}
+	o, err = o.normalize(s.Kind, m.defaultCwd)
+	if err != nil {
+		return err
+	}
 	s.mu.Lock()
-	s.Cwd, s.Resume, s.ResumeMessage, s.Args = cwd, resume, strings.TrimSpace(resumeMessage), args
+	s.Cwd, s.Resume, s.ResumeMessage, s.Args, s.Shell, s.URL = o.Cwd, o.Resume, o.ResumeMessage, o.Args, o.Shell, o.URL
 	s.cwdAt = time.Now() // the old shell's folder doesn't undo this before the restart
 	s.mu.Unlock()
 	m.save()
@@ -456,6 +456,9 @@ func (m *Manager) refreshBranch(s *Session) {
 	s.mu.Lock()
 	cwd := s.Cwd
 	s.mu.Unlock()
+	if cwd == "" {
+		return // a browser tab
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	out, _ := sysproc.Hide(exec.CommandContext(ctx, "git", "-C", cwd, "branch", "--show-current")).Output()

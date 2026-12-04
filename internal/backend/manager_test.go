@@ -173,10 +173,28 @@ func TestMigrateV2(t *testing.T) {
 
 func TestCreateRejectsUnknownKind(t *testing.T) {
 	m := &Manager{defaultCwd: t.TempDir()}
-	if _, err := m.Create("shell", "x", "", "", "", ResumeOff, "", nil); err == nil {
+	if _, err := m.Create("shell", "x", "", "", Options{}); err == nil {
 		t.Error("made a tab of an unknown kind")
 	}
 	if len(m.sessions) != 0 {
 		t.Errorf("sessions %+v", m.sessions)
+	}
+}
+
+func TestBrowserTabKeepsItsAddressOnly(t *testing.T) {
+	m := newTestManager(t)
+	s, err := m.Create(KindBrowser, "", "", "", Options{URL: "localhost:3000/app", Cwd: "/nope", Args: []string{"-x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := s.View()
+	if v.URL != "http://localhost:3000/app" || v.Name != "localhost:3000" || v.Cwd != "" || v.Args != nil || v.Status != StatusIdle {
+		t.Errorf("%+v", v)
+	}
+	if _, err := m.Create(KindBrowser, "", "", "", Options{URL: "ftp://x"}); err == nil {
+		t.Error("took an ftp address")
+	}
+	if err := m.Configure(s.ID, Options{URL: "https://example.com"}); err != nil || s.View().URL != "https://example.com" {
+		t.Errorf("%v %q", err, s.View().URL)
 	}
 }

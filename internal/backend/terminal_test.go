@@ -16,7 +16,7 @@ func newTerminal(t *testing.T) (*Manager, *Session) {
 	cwdEvery = 0
 	t.Cleanup(func() { shellOverride, cwdEvery = "", defaultCwdEvery })
 	m := newTestManager(t)
-	s, err := m.Create(KindTerminal, "sh", "", "", "", ResumeOff, "", nil)
+	s, err := m.Create(KindTerminal, "sh", "", "", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestTerminalConfigureBeatsFollow(t *testing.T) {
 	m, s := newTerminal(t)
 	cwdEvery = defaultCwdEvery
 	want := t.TempDir()
-	if err := m.Configure(s.ID, want, ResumeOff, "", nil); err != nil {
+	if err := m.Configure(s.ID, Options{Cwd: want}); err != nil {
 		t.Fatal(err)
 	}
 	m.checkTerminals()

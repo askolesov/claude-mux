@@ -32,7 +32,7 @@ func TestStartTerminal(t *testing.T) {
 	shellOverride = "/bin/sh"
 	t.Cleanup(func() { shellOverride = "" })
 	m := newTestManager(t)
-	s, err := m.Create(KindTerminal, "sh", "", "", "", ResumeCustom, "ignored", []string{"--x"})
+	s, err := m.Create(KindTerminal, "sh", "", "", Options{Resume: ResumeCustom, ResumeMessage: "ignored", Args: []string{"--x"}})
 	if err != nil {
 		t.Fatal(err)
 	}

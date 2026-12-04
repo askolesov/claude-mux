@@ -47,6 +47,7 @@ func NewHandler(m *Manager) http.Handler {
 	api.DELETE("/groups/:id", h.deleteGroup)
 	api.PUT("/nodes/:id/place", h.move)
 	api.GET("/dirs", h.dirs)
+	api.GET("/dial", h.dial)
 	api.PUT("/global-message", h.setGlobalMessage)
 	api.POST("/agents/:kind/check", h.checkAgent)
 	api.POST("/agents/:kind/install", h.installAgent)
@@ -126,11 +127,13 @@ func (h *Handler) create(c *gin.Context) {
 		Args          string     `json:"args"`
 		Resume        ResumeMode `json:"resume"`
 		ResumeMessage string     `json:"resumeMessage"`
+		Shell         string     `json:"shell"`
+		URL           string     `json:"url"`
 	}
 	if !bind(c, &req) {
 		return
 	}
-	s, err := h.m.Create(req.Kind, req.Name, req.Parent, req.After, req.Cwd, req.Resume, req.ResumeMessage, strings.Fields(req.Args))
+	s, err := h.m.Create(req.Kind, req.Name, req.Parent, req.After, Options{Cwd: req.Cwd, Args: strings.Fields(req.Args), Resume: req.Resume, ResumeMessage: req.ResumeMessage, Shell: req.Shell, URL: req.URL})
 	if err != nil {
 		respond(c, nil, err)
 		return
@@ -141,15 +144,17 @@ func (h *Handler) create(c *gin.Context) {
 // configure takes the tab's settings as Tab settings saves them.
 func (h *Handler) configure(c *gin.Context) {
 	var req struct {
-		Cwd           string     `json:"cwd" binding:"required"`
+		Cwd           string     `json:"cwd"`
 		Args          string     `json:"args"`
 		Resume        ResumeMode `json:"resume"`
 		ResumeMessage string     `json:"resumeMessage"`
+		Shell         string     `json:"shell"`
+		URL           string     `json:"url"`
 	}
 	if !bind(c, &req) {
 		return
 	}
-	respond(c, nil, h.m.Configure(c.Param("id"), req.Cwd, req.Resume, req.ResumeMessage, strings.Fields(req.Args)))
+	respond(c, nil, h.m.Configure(c.Param("id"), Options{Cwd: req.Cwd, Args: strings.Fields(req.Args), Resume: req.Resume, ResumeMessage: req.ResumeMessage, Shell: req.Shell, URL: req.URL}))
 }
 
 func (h *Handler) rename(c *gin.Context) {

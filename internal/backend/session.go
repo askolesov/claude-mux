@@ -34,6 +34,8 @@ type Session struct {
 	AgentSessionID string     `json:"agentSessionId,omitempty"` // the agent's conversation the tab continues
 	Resume         ResumeMode `json:"resume,omitempty"`         // the first prompt when its claude starts again
 	ResumeMessage  string     `json:"resumeMessage,omitempty"`
+	Shell          string     `json:"shell,omitempty"` // a terminal's command; "" for the login shell
+	URL            string     `json:"url,omitempty"`   // a browser tab's address
 
 	mu          sync.Mutex
 	status      Status
@@ -64,6 +66,8 @@ type SessionView struct {
 	AgentSessionID string     `json:"agentSessionId"`
 	Resume         ResumeMode `json:"resume"`
 	ResumeMessage  string     `json:"resumeMessage"`
+	Shell          string     `json:"shell"`
+	URL            string     `json:"url"`
 	Status         Status     `json:"status"`
 	StatusSince    time.Time  `json:"statusSince"`
 	Unseen         bool       `json:"unseen"`
@@ -85,6 +89,8 @@ func (s *Session) View() SessionView {
 		AgentSessionID: s.AgentSessionID,
 		Resume:         s.Resume,
 		ResumeMessage:  s.ResumeMessage,
+		Shell:          s.Shell,
+		URL:            s.URL,
 		Status:         s.status,
 		StatusSince:    s.statusSince,
 		Unseen:         s.unseen,

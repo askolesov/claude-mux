@@ -9,20 +9,28 @@ import (
 // shellOverride, when set, is the shell terminal tabs run, for tests.
 var shellOverride string
 
-// shellCommand is the shell a terminal tab runs: the user's login shell,
-// PowerShell on Windows.
-func shellCommand() (path string, args []string) {
-	if shellOverride != "" {
-		return shellOverride, nil
+// shellCommand is what a terminal tab runs: the user's login shell
+// (PowerShell on Windows), or command, from Tab settings' Shell, run by it.
+func shellCommand(command string) (path string, args []string) {
+	switch {
+	case shellOverride != "":
+		path = shellOverride
+	case runtime.GOOS == "windows":
+		path, args = "powershell", []string{"-NoLogo"}
+		if p, err := exec.LookPath("pwsh"); err == nil {
+			path = p
+		}
+	default:
+		path, args = "/bin/sh", []string{"-l"}
+		if sh := os.Getenv("SHELL"); sh != "" {
+			path = sh
+		}
+	}
+	if command == "" {
+		return path, args
 	}
 	if runtime.GOOS == "windows" {
-		if p, err := exec.LookPath("pwsh"); err == nil {
-			return p, []string{"-NoLogo"}
-		}
-		return "powershell", []string{"-NoLogo"}
+		return path, append(args, "-Command", command)
 	}
-	if sh := os.Getenv("SHELL"); sh != "" {
-		return sh, []string{"-l"}
-	}
-	return "/bin/sh", []string{"-l"}
+	return path, append(args, "-c", command)
 }
