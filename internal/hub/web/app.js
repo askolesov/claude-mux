@@ -61,6 +61,8 @@ const PAGE_DEFAULTS = {
   lastKind: "claude",
   // The directory of the last tab started, by environment name.
   lastCwd: {},
+  // The address of the last browser tab opened, by environment name.
+  lastUrl: {},
 };
 // PAGE_STEPS upgrade the page's settings, one version each, like the
 // hub's and the backends' files. Never remove one.
@@ -247,6 +249,13 @@ function ago(ts) {
   return `${Math.floor(s / 86400)}d`;
 }
 // dayAndTime says when a time was: "today, 14:20", "yesterday, 9:05", or the date.
+// shortWhen is a time of today ("14:20"), or a day ("3 Dec").
+function shortWhen(ts) {
+  const d = new Date(ts);
+  return new Date().toDateString() === d.toDateString()
+    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
+    : d.toLocaleDateString([], { day: "numeric", month: "short" });
+}
 function dayAndTime(ts) {
   const d = new Date(ts);
   const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -272,7 +281,9 @@ const backendOf = (name) => env(name)?.backend;
 const sessionsOf = (name) => backendOf(name)?.sessions || [];
 const groupsIn = (name) => backendOf(name)?.groups || [];
 const groupOf = (name, id) => groupsIn(name).find((g) => g.id === id);
-const rank = (t) => (t.status === "needs-you" ? 0 : seenNot(t) ? 1 : 2);
+// rank orders Jump: needs you, not seen, working or loading, then the rest, exited last.
+const rank = (t) => (t.status === "needs-you" ? 0 : seenNot(t) ? 1
+  : t.status === "working" || t.status === "starting" || (t.kind === "browser" && views.get(t.key)?.loading) ? 2 : dead(t) ? 4 : 3);
 const hasAgent = (name, kind) => !!backendOf(name)?.agents?.[kind]?.path;
 // canStart: the environment can start a tab of kind; a terminal needs no agent.
 const canStart = (name, kind = "claude") => env(name)?.state === "connected" && (kind !== "claude" || hasAgent(name, kind));
@@ -488,7 +499,7 @@ function tabRow(t, depth, path) {
   const cls = ["trow", "tab", selected === t.key && "active", dead(t) && "dead"].filter(Boolean).join(" ");
   const mark = hasStartup(t) ? `<span class="mark" title="Startup message: ${esc(t.resumeMessage)}">↻</span>` : "";
   const name = editing?.fid === fid ? renameBox(fid, t.name, "Tab name") : `<span class="name">${esc(t.name)}</span>${mark}`;
-  const where = t.kind === "browser" ? pageAddress(t) : home(t.cwd);
+  const where = t.kind === "browser" ? pageAddress(t).replace(/^https?:\/\//, "") : home(t.cwd);
   return `<div class="${cls}" role="treeitem" aria-level="${depth + 1}" aria-selected="${selected === t.key}" tabindex="-1" data-fid="${esc(fid)}" data-kind="tab" data-key="${esc(t.key)}" data-env="${esc(t.env)}" data-node="${esc(t.id)}" data-parent="${esc(t.parent || "")}" data-depth="${depth}" data-path="${esc(path.join("/"))}"
     style="padding-left:${pad(depth) + 4}px" title="${esc(statusWord(t)[0])}${t.kind === "browser" ? "" : ` for ${ago(t.statusSince)}`} · ${esc(where)}" draggable="true">${guides(depth)}
     ${glyph(t.kind, t)}<span class="lines"><span class="line1">${name}</span>
@@ -515,9 +526,9 @@ function renderPageHead(t) {
   $("head").dataset.key = t.key;
   $("head").classList.toggle("loading", !!v?.loading);
   $("head").innerHTML = `<span class="tname">${esc(t.name)}</span><span class="crumb short">${esc(crumbOf(t))}</span>
-    <button class="icon-btn" id="pBack" title="Back (${MOD}[)" aria-label="Back">${ICON("m15 18-6-6 6-6")}</button>
-    <button class="icon-btn" id="pFwd" title="Forward (${MOD}])" aria-label="Forward">${ICON("m9 18 6-6-6-6")}</button>
-    <button class="icon-btn" id="pReload" title="${v?.loading ? "Stop" : `Reload (${MOD}R)`}" aria-label="${v?.loading ? "Stop" : "Reload"}">${v?.loading ? ICON("M18 6 6 18M6 6l12 12") : ICON("M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5")}</button>
+    <button class="icon-btn pnav" id="pBack" title="Back (${MOD}[)" aria-label="Back">${ICON("m15 18-6-6 6-6")}</button>
+    <button class="icon-btn pnav" id="pFwd" title="Forward (${MOD}])" aria-label="Forward">${ICON("m9 18 6-6-6-6")}</button>
+    <button class="icon-btn pnav" id="pReload" title="${v?.loading ? "Stop" : `Reload (${MOD}R)`}" aria-label="${v?.loading ? "Stop" : "Reload"}">${v?.loading ? ICON("M18 6 6 18M6 6l12 12") : ICON("M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5")}</button>
     <input class="addr" id="pAddr" value="${esc(pageAddress(t))}" spellcheck="false" autocomplete="off" aria-label="Address">
     <button class="icon-btn" id="pOut" title="Open in your default browser" aria-label="Open in your default browser">${ICON("M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5")}</button>${MORE}`;
   syncNav(v);
@@ -1056,6 +1067,7 @@ function whereLocalhost(name) {
 function renderDlg() {
   const claude = dlg.kind === "claude", browser = dlg.kind === "browser";
   $("tKinds").hidden = dlg.mode !== "new";
+  $("tabDlg").classList.toggle("new", dlg.mode === "new");
   $("tKinds").innerHTML = TAB_KINDS.map((k) => `<button type="button" role="radio" data-kind="${k}" aria-checked="${dlg.kind === k}">${glyph(k)}${TAB_KIND_TEXT[k]}</button>`).join("");
   for (const id of ["tStartupFold", "tArgsFold"]) $(id).hidden = !claude;
   $("tCwdField").hidden = browser;
@@ -1181,7 +1193,8 @@ function openNew(at = {}, kind = page.lastKind || "claude") {
   $("tMeta").textContent = "in " + placeOf(where.env, dlg.parent);
   $("tName").value = "";
   $("tCwd").value = page.lastCwd[where.env] || home(backendOf(where.env)?.defaultCwd || "");
-  $("tUrl").value = "";
+  // A browser tab starts from the last address opened in that environment.
+  $("tUrl").value = page.lastUrl?.[where.env] || "http://localhost:3000";
   $("tShell").value = "";
   $("tClose").hidden = true;
   $("tNotice").hidden = true;
@@ -1217,11 +1230,11 @@ function openTabSettings(key) {
   $("tShell").value = t.shell || "";
   $("tUrl").value = t.url || "";
   dlg.orig = { cwd: home(t.cwd), startup, message: (t.resumeMessage || "").trim(), args: dlgArgs(), shell: t.shell || "", url: t.url || "" };
-  $("tMeta").textContent = [crumbOf(t), TAB_KIND_TEXT[t.kind].toLowerCase(), t.agentSessionId && "session " + t.agentSessionId.slice(0, 8)].filter(Boolean).join(" · ");
+  $("tMeta").textContent = [crumbOf(t), TAB_KIND_TEXT[t.kind], t.agentSessionId && "session " + t.agentSessionId.slice(0, 8)].filter(Boolean).join(" · ");
   $("tClose").hidden = false;
   $("tFootNote").textContent = "";
   showDlg();
-  (t.kind === "browser" ? $("tUrl") : $("tCwd")).focus();
+  $("tName").focus();
 }
 
 $("tabForm").addEventListener("submit", async (e) => {
@@ -1258,7 +1271,7 @@ $("tabForm").addEventListener("submit", async (e) => {
     const s = await api(name, "POST", "/api/sessions", { ...body, kind: dlg.kind, name: $("tName").value.trim(), parent: dlg.parent, after: dlg.after });
     const lastTabs = { ...page.lastTabs };
     if (dlg.kind === "claude") lastTabs.claude = { startup: dlg.startup, message: $("tStartup").value, args: $("tArgs").value.trim(), flags: FLAGS_BY_KIND.claude.filter((f) => dlg.checked.has(f)) };
-    setPage({ lastTabs, lastKind: dlg.kind, ...(browser ? {} : { lastCwd: { ...page.lastCwd, [name]: body.cwd } }) });
+    setPage({ lastTabs, lastKind: dlg.kind, ...(browser ? { lastUrl: { ...page.lastUrl, [name]: body.url } } : { lastCwd: { ...page.lastCwd, [name]: body.cwd } }) });
     $("tabDlg").close();
     added(name, s);
   } catch (err) {
@@ -1354,7 +1367,7 @@ function renderEnvFacts() {
   const agent = (kind) => {
     const a = backendOf(e.name)?.agents?.[kind];
     if (!backendOf(e.name)) return "";
-    return a?.path ? `${esc(a.version || "")} <span class="mono">${esc(home(a.path))}</span>` : "not installed";
+    return a?.path ? `<span class="mono">${esc((a.version || "").replace(/\s*\(.*\)$/, ""))} ${esc(home(a.path))}</span>` : "not installed";
   };
   const facts = [["Status", esc(status)], ["Platform", esc((e.platform || "").replace("-", "/"))], ["Claude", agent("claude")], ["Tabs", String(n)]];
   $("eFacts").innerHTML = facts.filter(([, v]) => v).map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
@@ -1403,8 +1416,9 @@ function openMissing(name, kind, next) {
   const label = TAB_KIND_TEXT[kind];
   const installer = backendOf(name)?.agents?.[kind]?.installer || "";
   $("iTitle").textContent = `${label} isn't installed on ${name}`;
-  $("iMeta").textContent = envMeta(env(name));
-  $("iIntro").textContent = installer ? `Install it there to start a ${label} tab. This runs the official installer:` : `Install it there by hand to start a ${label} tab.`;
+  const e = env(name);
+  $("iMeta").textContent = [e?.kind === "local" ? KIND_TEXT.local : `${KIND_TEXT[e?.kind] || e?.kind} ${e?.target || name}`, (e?.platform || "").replace("-", "/")].filter(Boolean).join(" · ");
+  $("iIntro").textContent = installer ? `Install it there to start a ${label} tab; terminal and browser tabs work without it. This runs the official installer:` : `Install it there by hand to start a ${label} tab; terminal and browser tabs work without it.`;
   $("iCmd").textContent = installer;
   $("iCmd").hidden = !installer;
   $("iState").textContent = "Installed it yourself just now? Check again.";
@@ -1532,6 +1546,7 @@ async function installVersion(version) {
 // A modal of short sections, one row per setting. Environments are managed
 // in the tree; new tabs repeat the last one.
 let checking = false; // Check now is waiting for its answer
+let listing = false; // the Updates tab is fetching the release list
 
 function openSettings(which = "general") {
   settingsTab = which;
@@ -1545,7 +1560,7 @@ $("setDlg").addEventListener("close", () => terms.get(selected)?.term.focus());
 const swRow = (label, on, attrs) => `<button type="button" class="srow" role="switch" aria-checked="${!!on}" ${attrs}><span>${label}</span><span class="switch"></span></button>`;
 const pageSw = (key, label) => swRow(label, page[key], `data-page="${key}"`);
 const segOf = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button type="button" data-page-set="${key}" data-v="${v}" aria-pressed="${page[key] === v}">${l}</button>`).join("")}</div>`;
-const sRow = (label, control) => `<div class="srow"><span>${label}</span>${control}</div>`;
+const sRow = (label, control, cls = "") => `<div class="srow ${cls}"><span>${label}</span>${control}</div>`;
 
 let settingsTab = "general";
 let pickedVersion = null; // the release picked in Settings › Updates; null for the channel's latest
@@ -1559,7 +1574,15 @@ function renderSettings() {
   for (const b of $("sTabs").querySelectorAll("[data-stab]")) b.setAttribute("aria-selected", b.dataset.stab === settingsTab);
   $("sUpDot").hidden = !update?.latest;
   $("sState").textContent = home(hubStateDir);
-  if (settingsTab === "updates") { renderUpdates(); return; }
+  if (settingsTab === "updates") {
+    // After a start the list is empty until a check: fetch it once here.
+    if (update && !update.dev && !update.listed && !checking && !listing) {
+      listing = true;
+      request("POST", "/hub/update/check").catch(() => {}).finally(() => { listing = false; });
+    }
+    renderUpdates();
+    return;
+  }
   const s = hubSettings || {};
   const startup = s.startupMessage || { enabled: false, message: "" };
   const notifyAsk = !window.cmuxNotify && typeof Notification !== "undefined" && Notification.permission === "default";
@@ -1599,9 +1622,9 @@ function renderUpdates() {
   const list = u.releases || [];
   if (!list.some((r) => r.version === pickedVersion)) pickedVersion = null;
   const pick = list.find((r) => r.version === pickedVersion) || list.find((r) => r.latest) || list[0];
-  let checked = checking ? "checking…" : u.lastCheck ? `checked ${dayAndTime(u.lastCheck)}` : "not checked yet";
-  if (u.error && !checking) checked += ` · <span title="${esc(u.error)}">the last check failed</span>`;
-  const now = u.updating || checking ? "" : `<span class="quiet">·</span><button type="button" class="link" id="sNow">Check now</button>`;
+  let checked = checking ? "checking…" : u.lastCheck ? `checked ${shortWhen(u.lastCheck)}` : "not checked yet";
+  if (u.error && !checking) checked = `<span title="${esc(u.error)}">check failed</span>`;
+  const now = u.updating || checking ? "" : `<button type="button" class="link" id="sNow">Check now</button>`;
   let action = "";
   if (u.dev) {
     action = `<div class="uprow"><span class="quiet">A development build, which doesn't update.</span></div>`;
@@ -1614,22 +1637,21 @@ function renderUpdates() {
       ? [`Restarts on ${esc(plainVer(pick.version))}. Tabs and sessions stay; automatic updates pause.`, `Go back to ${plainVer(pick.version)}`, "amber-line"]
       : pick.rc ? [`A release candidate, may have rough edges. Restarts the app.${news}`, `Install ${plainVer(pick.version)}`, "primary"]
         : [`Restarts the app; your tabs keep running.${news}`, `Update to ${plainVer(pick.version)}`, "primary"];
-    action = `<div class="uprow"><span class="${older ? "warn" : "quiet"}">${text}</span><button type="button" class="btn small ${cls}" id="sDo" data-v="${esc(pick.version)}">${esc(label)}</button></div>`;
+    action = `<div class="uprow"><span class="${older ? "warn" : "quiet"}">${text}</span><button type="button" class="btn act ${cls}" id="sDo" data-v="${esc(pick.version)}">${esc(label)}</button></div>`;
   } else if (pick?.installed) {
-    const news = u.whatsNew ? ` <button type="button" class="link" id="sNews">What's new</button>` : "";
-    action = `<div class="uprow"><span class="quiet">${pick.latest ? `You're on the latest ${rc ? "release" : "stable version"}.` : "This is the version running."}${news}</span></div>`;
+    action = `<div class="uprow"><span class="quiet">${pick.latest ? `You're on the latest ${pick.rc ? "release candidate" : "stable version"}.` : "This is the version you have."}</span></div>`;
   }
-  const option = (r) => `<option value="${esc(r.version)}" ${r === pick ? "selected" : ""}>${esc(plainVer(r.version))}${r.latest ? " · latest" : ""}${r.installed ? " · installed" : ""}</option>`;
+  const option = (r) => `<option value="${esc(r.version)}" ${r === pick ? "selected" : ""}>${esc(plainVer(r.version))}${r.installed ? " · installed" : r.latest ? " · latest" : ""}</option>`;
   $("sBody").innerHTML = `
     <div class="ssec">Version</div>
-    ${sRow("Installed", `<span class="inst"><span class="mono">${esc(plainVer(hubVersion))}</span>${rcTag(hubVersion)}${u.dev ? "" : `<span class="quiet">· ${checked}</span>${now}`}</span>`)}
+    ${sRow("Installed", `<span class="inst"><span class="mono">${esc(plainVer(hubVersion))}</span>${rcTag(hubVersion)}${u.dev ? "" : `<span class="quiet">· ${checked}${now ? " ·" : ""}</span>${now}`}</span>`)}
     ${sRow(`<span>Channel<span class="sub">${rc ? "All releases, RCs included" : "Stable releases only"}</span></span>`,
-    `<div class="seg" role="radiogroup" aria-label="Channel">${[["stable", "Stable"], ["rc", "Release candidate"]].map(([c, l]) => `<button type="button" role="radio" data-channel="${c}" aria-checked="${(rc ? "rc" : "stable") === c}">${l}</button>`).join("")}</div>`)}
-    ${list.length ? sRow(`<label for="sVer">Version</label>`, `<select id="sVer" ${u.updating ? "disabled" : ""}>${list.map(option).join("")}</select>`) : ""}
+    `<div class="seg" role="radiogroup" aria-label="Channel">${[["stable", "Stable"], ["rc", "Release candidate"]].map(([c, l]) => `<button type="button" role="radio" data-channel="${c}" aria-checked="${(rc ? "rc" : "stable") === c}">${l}</button>`).join("")}</div>`, "tall")}
+    ${list.length ? sRow(`<label for="sVer">Version</label>`, `<select id="sVer" ${u.updating ? "disabled" : ""}>${list.map(option).join("")}</select>`, "mid") : ""}
     ${action}
     <div class="ssec">Automatic updates</div>
     ${swRow("Check for updates automatically", !!s.checkUpdates, `id="sCheck"`)}
-    ${sRow("How often", `<div class="seg ${s.checkUpdates ? "" : "off"}" role="radiogroup" aria-label="How often">${[[1, "Daily"], [7, "Weekly"]].map(([d, l]) => `<button type="button" role="radio" data-days="${d}" aria-checked="${(days >= 7 ? 7 : 1) === d}" ${s.checkUpdates ? "" : "disabled"}>${l}</button>`).join("")}</div>`)}`;
+    ${sRow("How often", `<div class="seg ${s.checkUpdates ? "" : "off"}" role="radiogroup" aria-label="How often">${[[1, "Daily"], [7, "Weekly"]].map(([d, l]) => `<button type="button" role="radio" data-days="${d}" aria-checked="${(days >= 7 ? 7 : 1) === d}" ${s.checkUpdates ? "" : "disabled"}>${l}</button>`).join("")}</div>`, s.checkUpdates ? "" : "off")}`;
 }
 // isNewer compares release versions (v1.2.3, v1.2.3-rc.N) as the hub does.
 function isNewer(a, b) {
@@ -1761,13 +1783,16 @@ function renderPalette() {
     pal.on = Math.min(pal.on, Math.max(0, pal.items.length - 1));
     if (found.length) html += `<div class="sec">Tabs</div>`;
     for (const t of found) {
-      const n = vis.indexOf(t);
       const [word, colour] = statusWord(t);
-      html += item(`${glyph(t.kind, t)}<span class="name">${esc(t.name)}</span><span class="where">${esc(crumbOf(t))}</span>
-        <span class="st" style="color:${colour}">${word}</span><kbd>${n < 8 ? MOD + (n + 1) : n === vis.length - 1 ? MOD + "9" : ""}</kbd>`);
+      const where = crumbOf(t) + (t.kind === "terminal" && t.runsClaude ? " · claude in a terminal" : "");
+      html += item(`${glyph(t.kind, t)}<span class="name">${esc(t.name)}</span><span class="where">${esc(where)}</span>
+        <span class="st" style="color:${colour}">${word}</span><kbd></kbd>`);
     }
     if (actions.length) html += `<div class="sec">Actions</div>`;
-    for (const [, l, k] of actions) html += item(`<span class="pad"></span><span class="label">${esc(l)}</span><kbd>${k}</kbd>`);
+    for (const [a2, l, k] of actions) {
+      const kind = a2.startsWith("new-") && TAB_KINDS.includes(a2.slice(4)) ? a2.slice(4) : "";
+      html += item(`${kind ? glyph(kind) : `<span class="slot"></span>`}<span class="label">${esc(l)}</span><kbd>${k}</kbd>`);
+    }
     $("pItems").innerHTML = html || `<div class="empty">Nothing matches.</div>`;
   }
   $("pItems").querySelector(".on")?.scrollIntoView({ block: "nearest" });
@@ -1820,7 +1845,7 @@ $("new2").onclick = () => openNew();
 // + opens a small menu of the kinds; ⌥N makes the last kind without it.
 $("newTab").onclick = () => {
   const r = $("newTab").getBoundingClientRect();
-  openMenu({ x: r.left, y: r.bottom + 4 }, { kind: "plus" });
+  openMenu({ x: Math.max(8, r.right - 117), y: r.bottom + 4 }, { kind: "plus" });
 };
 $("settings").onclick = () => openSettings();
 $("head").addEventListener("click", (e) => {
@@ -1943,6 +1968,10 @@ function renameEnvKeys(from, to) {
   if (page.lastCwd[from]) {
     const { [from]: cwd, ...rest } = page.lastCwd;
     setPage({ lastCwd: { ...rest, [to]: cwd } });
+  }
+  if (page.lastUrl?.[from]) {
+    const { [from]: url, ...rest } = page.lastUrl;
+    setPage({ lastUrl: { ...rest, [to]: url } });
   }
   const moved = (key) => (key.startsWith(from + "/") ? to + key.slice(from.length) : key);
   for (const map of [terms, lastStatus]) {
@@ -2124,6 +2153,7 @@ let menuFrom = null; // the element that had focus, for Esc
 function closeMenu() {
   if (!$("menu").classList.contains("open")) return;
   $("menu").classList.remove("open");
+  $("newTab").classList.remove("pressed");
 }
 function openMenu(at, target) {
   const menu = $("menu");
@@ -2131,7 +2161,10 @@ function openMenu(at, target) {
   // A menu never starts or ends with a line, nor has two in a row.
   const items = menuItems(target).filter((it, i, all) => it || (i > 0 && all[i - 1] && i < all.length - 1));
   // An item is [action, label, key, class, glyph kind]; null is a line.
-  menu.innerHTML = items.map((it) => it ? `<button role="menuitem" tabindex="-1" data-act="${it[0]}" class="${it[3] || ""}">${it[4] ? glyph(it[4]) : ""}<span>${esc(it[1])}</span><kbd>${esc(it[2])}</kbd></button>` : `<hr role="separator">`).join("");
+  // When any item has a glyph, every item keeps its 14 px slot, so the labels line up.
+  const slots = items.some((it) => it?.[4]);
+  menu.classList.toggle("plus", target.kind === "plus");
+  menu.innerHTML = items.map((it) => it ? `<button role="menuitem" tabindex="-1" data-act="${it[0]}" class="${it[3] || ""}">${it[4] ? glyph(it[4]) : slots ? `<span class="slot"></span>` : ""}<span class="lbl">${esc(it[1])}</span><kbd>${esc(it[2])}</kbd></button>` : `<hr role="separator">`).join("");
   menu.onclick = (ev) => {
     const b = ev.target.closest("button[data-act]");
     if (!b) return;
@@ -2139,6 +2172,7 @@ function openMenu(at, target) {
     act(b.dataset.act, target);
   };
   menu.classList.add("open");
+  $("newTab").classList.toggle("pressed", target.kind === "plus");
   const r = menu.getBoundingClientRect();
   menu.style.left = Math.min(at.x, innerWidth - r.width - 8) + "px";
   menu.style.top = Math.min(at.y, innerHeight - r.height - 8) + "px";
@@ -2156,11 +2190,16 @@ $("menu").addEventListener("keydown", (e) => {
   e.preventDefault();
   e.stopPropagation();
 });
+// A row's menu opens under the row, inside the sidebar (docs/redesign).
+const underRow = (el) => {
+  const b = el.getBoundingClientRect();
+  return { x: b.left + Math.min(Number(el.dataset.depth || 0) * INDENT + 18, 28), y: b.bottom - 4 };
+};
 $("list").addEventListener("contextmenu", (e) => {
   const el = e.target.closest(".trow");
   if (!el) return;
   e.preventDefault();
-  openMenu({ x: e.clientX, y: e.clientY }, targetOf(el));
+  openMenu(underRow(el), targetOf(el));
 });
 window.addEventListener("pointerdown", (e) => { if (!e.target.closest("#menu")) closeMenu(); }, true);
 window.addEventListener("blur", closeMenu);

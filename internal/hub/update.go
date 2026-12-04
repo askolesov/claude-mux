@@ -31,6 +31,7 @@ type UpdateView struct {
 	Latest    string    `json:"latest,omitempty"` // the newest release on the channel, when newer than this one
 	// Releases are the channel's, newest first, this one among them.
 	Releases []ReleaseView `json:"releases"`
+	Listed   bool          `json:"listed"`          // the releases were fetched since this hub started
 	Notes    []string      `json:"notes,omitempty"` // the first lines of its release notes
 	NotesURL string        `json:"notesUrl,omitempty"`
 	Error    string        `json:"error,omitempty"` // why the last check failed
@@ -56,6 +57,7 @@ type updater struct {
 
 	mu       sync.Mutex
 	releases []release // what the last check listed
+	listed   bool      // a check succeeded since start
 	err      string
 	step     string
 	updating bool
@@ -94,7 +96,7 @@ func (u *updater) View() UpdateView {
 	ch := channelOf(kept.Settings)
 	v := UpdateView{Dev: u.dev(), Current: u.current, Channel: ch, LastCheck: kept.Update.LastCheck,
 		Error: u.err, Step: u.step, Updating: u.updating, Kept: keptVersions, WhatsNew: notesFor(u.current),
-		Releases: []ReleaseView{}}
+		Releases: []ReleaseView{}, Listed: u.listed}
 	if !v.Dev {
 		v.Releases = channelReleases(u.releases, ch, u.current, keptVersions)
 	}
@@ -137,7 +139,7 @@ func (u *updater) Check(ctx context.Context) error {
 	if err != nil {
 		u.err = err.Error()
 	} else {
-		u.releases = rels
+		u.releases, u.listed = rels, true
 	}
 	u.mu.Unlock()
 	if err == nil {
