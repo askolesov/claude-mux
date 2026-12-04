@@ -74,9 +74,22 @@ func (m *Manager) ApplyHook(id string, p HookPayload) error {
 	}
 	s.mu.Lock()
 	kind := s.Kind
-	if kind == KindTerminal {
+	if kind == KindBrowser {
 		s.mu.Unlock()
 		return nil
+	}
+	if kind == KindTerminal {
+		// A claude typed in the terminal, through the shim (inshell.go).
+		if p.Event == "SessionEnd" {
+			s.runsClaude, s.hooked, s.started, s.AgentSessionID = false, false, false, ""
+			s.mu.Unlock()
+			if s.setStatus(StatusIdle) {
+				m.changes.Notify()
+			}
+			return nil
+		}
+		s.runsClaude, s.hooked = true, true
+		kind = KindClaude
 	}
 	changedID := false
 	if p.Event == "SessionStart" && (!s.started || p.Source != "startup") {

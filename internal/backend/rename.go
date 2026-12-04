@@ -28,7 +28,7 @@ func (m *Manager) Rename(id, name string) error {
 	}
 	s.mu.Lock()
 	s.Name = name
-	if s.Kind == KindClaude {
+	if s.Kind == KindClaude || s.runsClaude && s.hooked {
 		s.pendingName, s.renamedAt = name, time.Time{}
 	}
 	s.mu.Unlock()

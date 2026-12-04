@@ -27,7 +27,7 @@ func TestTerminalStatus(t *testing.T) {
 	m, s := newTerminal(t)
 	s.write([]byte("sleep 1\n"))
 	waitFor(t, "running", func() bool { m.checkTerminals(); return s.View().Status == StatusWorking })
-	waitFor(t, "finished", func() bool { m.checkTerminals(); return s.View().Status == StatusReady })
+	waitFor(t, "finished", func() bool { m.checkTerminals(); return s.View().Status == StatusIdle })
 	if !s.View().Unseen {
 		t.Error("a finished command isn't marked unseen")
 	}

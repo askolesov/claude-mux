@@ -32,6 +32,7 @@ var (
 type Manager struct {
 	stateFile  string
 	hooksFile  string
+	shim, zdot string // the claude shim's folder and the zsh startup files', for terminals (inshell.go)
 	hookURL    string // the hook port's base, ".../hook/<token>"; a session adds its id
 	defaultCwd string // where a new tab starts when New tab names no directory
 
@@ -69,6 +70,7 @@ func NewManager(stateDir, hookURL, exe, defaultCwd string, global, old StartupMe
 	if err := writeHookSettings(m.hooksFile, exe); err != nil {
 		return nil, err
 	}
+	m.shim, m.zdot = writeShell(stateDir)
 	if err := m.load(stateDir, stateSteps(old)); err != nil {
 		return nil, err
 	}
@@ -225,6 +227,8 @@ func (m *Manager) Start(id string) error {
 	env := append(childEnv(), "TERM=xterm-256color", "COLORTERM=truecolor", "FORCE_HYPERLINK=1")
 	if s.Kind.agent() {
 		env = append(env, "CLAUDE_MUX_ID="+s.ID, "CLAUDE_MUX_HOOK="+m.hookURL+"/"+s.ID)
+	} else {
+		env = append(env, m.terminalEnv(s.ID, path)...)
 	}
 	if err := s.start(path, args, env, func() {
 		s.mu.Lock()
@@ -383,7 +387,8 @@ func (m *Manager) followName(pid int, name string) {
 	sessions := m.all()
 	for _, s := range sessions {
 		s.mu.Lock()
-		changed := s.proc != nil && s.proc.Pid() == pid && name != "" && name != s.Name
+		ours := s.proc != nil && (s.proc.Pid() == pid || s.runsClaude && s.fgPgid == pid) // a claude typed in a terminal, too
+		changed := ours && name != "" && name != s.Name
 		if s.pendingName != "" && (name == s.pendingName || !s.renamedAt.IsZero() && time.Since(s.renamedAt) > renameWait) {
 			s.pendingName, s.renamedAt = "", time.Time{}
 		}

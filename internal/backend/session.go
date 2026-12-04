@@ -41,9 +41,13 @@ type Session struct {
 	status      Status
 	statusSince time.Time
 	unseen      bool
-	branch      string   // the git branch of Cwd, if it is in a repository
-	restarting  bool     // the next exit starts it again
-	started     bool     // a SessionStart came since the process started (ApplyHook)
+	branch      string // the git branch of Cwd, if it is in a repository
+	restarting  bool   // the next exit starts it again
+	started     bool   // a SessionStart came since the process started (ApplyHook)
+	runsClaude  bool   // a terminal running a claude typed there (inshell.go)
+	hooked      bool   // that claude's hooks reach the tab: they, not its output, say its status
+	fgPgid      int    // a terminal's foreground group when last read, and whether it is a claude
+	fgClaude    bool
 	proc        *ptyProc // nil while claude isn't running
 	scrollback  []byte
 	lastOutput  time.Time
@@ -72,6 +76,8 @@ type SessionView struct {
 	StatusSince    time.Time  `json:"statusSince"`
 	Unseen         bool       `json:"unseen"`
 	Branch         string     `json:"branch"`
+	RunsClaude     bool       `json:"runsClaude"` // a terminal running claude: it shows Claude's glyph and states
+	Hooked         bool       `json:"hooked"`     // and that claude's hooks reach it (rename, session)
 }
 
 // View is the tab as the page sees it.
@@ -95,6 +101,8 @@ func (s *Session) View() SessionView {
 		StatusSince:    s.statusSince,
 		Unseen:         s.unseen,
 		Branch:         s.branch,
+		RunsClaude:     s.runsClaude,
+		Hooked:         s.hooked,
 	}
 }
 

@@ -39,10 +39,11 @@ func TestStartTerminal(t *testing.T) {
 	if s.View().Status != StatusIdle || s.Args != nil || s.Resume != ResumeOff {
 		t.Errorf("a new terminal: %+v", s.View())
 	}
+	// A claude typed there reaches the tab (inshell.go).
 	s.write([]byte("echo hook=[$CLAUDE_MUX_HOOK]\n"))
 	waitFor(t, "the echo", func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return strings.Contains(string(s.scrollback), "hook=[]")
+		return strings.Contains(string(s.scrollback), "hook=[http://127.0.0.1:1/hook/t/"+s.ID+"]")
 	})
 }

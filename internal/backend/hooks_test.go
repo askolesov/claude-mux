@@ -57,13 +57,27 @@ func TestApplyHookIgnoresOtherSession(t *testing.T) {
 	}
 }
 
-func TestApplyHookTerminalIgnored(t *testing.T) {
-	m, s := hookTab(KindTerminal, StatusIdle, "")
-	for _, e := range []string{"SessionStart", "UserPromptSubmit", "Stop"} {
-		_ = m.ApplyHook("t", HookPayload{Event: e, SessionID: "x"})
+func TestApplyHookTerminalTakesClaude(t *testing.T) {
+	m, s := hookTab(KindTerminal, StatusWorking, "")
+	_ = m.ApplyHook("t", HookPayload{Event: "SessionStart", SessionID: "x", Source: "startup"})
+	if v := s.View(); !v.RunsClaude || !v.Hooked || v.Status != StatusReady || v.AgentSessionID != "x" {
+		t.Errorf("a claude typed in the terminal: %+v", v)
 	}
-	if s.AgentSessionID != "" || s.View().Status != StatusIdle {
-		t.Errorf("a terminal took a hook: %+v", s.View())
+	_ = m.ApplyHook("t", HookPayload{Event: "PreToolUse", SessionID: "x"})
+	if s.View().Status != StatusWorking {
+		t.Errorf("status %s", s.View().Status)
+	}
+	_ = m.ApplyHook("t", HookPayload{Event: "SessionEnd", SessionID: "x"})
+	if v := s.View(); v.RunsClaude || v.Hooked || v.Status != StatusIdle || v.AgentSessionID != "" {
+		t.Errorf("after claude ended: %+v", v)
+	}
+}
+
+func TestApplyHookBrowserIgnored(t *testing.T) {
+	m, s := hookTab(KindBrowser, StatusIdle, "")
+	_ = m.ApplyHook("t", HookPayload{Event: "Stop", SessionID: "x"})
+	if s.View().Status != StatusIdle {
+		t.Errorf("a browser tab took a hook: %+v", s.View())
 	}
 }
 
