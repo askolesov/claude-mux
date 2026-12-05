@@ -6,8 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -152,5 +154,75 @@ func TestShutdownDuringRestart(t *testing.T) {
 	}
 	if n := len(m.List()); n != 1 {
 		t.Errorf("%d tabs after a refused Create", n)
+	}
+}
+
+// holderShell makes terminal tabs run a shell that leaves a process holding
+// its terminal in a session of its own (`setsid … &`, a server started with
+// `&` and disown), then runs rest. On Linux the terminal's output never ends
+// while that process lives, so only the shell's own exit can say it ended.
+func holderShell(t *testing.T, rest string) {
+	t.Helper()
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "holder.pid")
+	shellOverride = filepath.Join(dir, "sh")
+	script := "#!/bin/sh\nsetsid sleep 600 &\necho $! > " + pidFile + "\n" + rest + "\n"
+	if err := os.WriteFile(shellOverride, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		shellOverride = ""
+		if b, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+}
+
+// A tab whose shell exited is exited, even while a process it left behind
+// still holds its terminal; and a Restart brings it back.
+func TestExitWhileTerminalHeld(t *testing.T) {
+	// The sleep lets the holder leave the shell's session first: the
+	// shell's exit hangs up whatever is still in it.
+	holderShell(t, "sleep 0.5; echo bye; exit 3")
+	m := newTestManager(t)
+	s, err := m.Create(KindTerminal, "sh", "", "", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the exit", func() bool { return !s.running() && s.View().Status == StatusExited })
+	s.mu.Lock()
+	out := string(s.scrollback)
+	s.mu.Unlock()
+	if !strings.Contains(out, "bye") {
+		t.Errorf("the shell's last output %q is lost", out)
+	}
+	if err := m.Start(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the exit after a start", func() bool { return !s.running() && s.View().Status == StatusExited })
+}
+
+// Shutdown (the hub quitting, or its connection dropping) returns while a
+// process a tab left behind still holds its terminal: else the backend
+// never exits and keeps its lock, and the next connect is refused.
+func TestShutdownWhileTerminalHeld(t *testing.T) {
+	holderShell(t, "exec sleep 600")
+	m := newTestManager(t)
+	s, err := m.Create(KindTerminal, "sh", "", "", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond) // the holder is up
+	done := make(chan struct{})
+	go func() { m.Shutdown(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Shutdown still waiting after 5 s")
+	}
+	if s.running() {
+		t.Error("the tab's process runs after Shutdown")
 	}
 }
