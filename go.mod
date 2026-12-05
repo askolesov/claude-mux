@@ -1,6 +1,6 @@
 module github.com/askolesov/claude-mux
 
-go 1.27.2
+go 1.27.4
 
 // ESLint's packages (npm install) aren't Go code of ours.
 ignore ./node_modules
