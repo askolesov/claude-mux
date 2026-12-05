@@ -35,8 +35,8 @@ import (
 // proxy all of 127.0.0.1's cookies. So each proxy renames the cookies its
 // site sets with a prefix of its own, sends the site only the cookies with
 // that prefix, without it, and the agent does the same for document.cookie.
-// The prefix comes from the environment and the real origin, so a login
-// outlives the proxy's port. And a page of another proxy can't write to
+// The prefix comes from the environment's id and the real origin, so a
+// login outlives the proxy's port and a rename of the environment. And a page of another proxy can't write to
 // this one: a request from another origin that changes something (not a
 // GET or HEAD, or a WebSocket) is refused.
 
@@ -191,7 +191,7 @@ func startPage(e *Env, target *url.URL) (*page, error) {
 		return nil, err
 	}
 	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
-	sum := sha256.Sum256([]byte(e.Config().Name + " " + target.Scheme + "://" + target.Host))
+	sum := sha256.Sum256([]byte(e.Config().ID + " " + target.Scheme + "://" + target.Host))
 	p := &page{env: e, target: target, ln: ln, origin: "http://" + ln.Addr().String(),
 		cookies: "cmx" + hex.EncodeToString(sum[:4]) + "~", last: time.Now()}
 	p.origins = []string{p.origin, "http://localhost:" + port}

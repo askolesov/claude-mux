@@ -8,9 +8,10 @@ const isMac = /Mac/.test(navigator.platform);
 const MOD = isMac ? "⌘" : "Ctrl+";
 
 // The hub sends everything over one WebSocket (streamHub): the environments,
-// each with its backend's state, which holds its tabs. A tab's key is
-// "<environment>/<id>".
-let envs = [];                   // [{name, kind, target, state, platform, latency, step, error, backend: {claude, sessions, groups, defaultCwd}}]
+// each with its backend's state, which holds its tabs. Environments are
+// known by their id; a name is only their label. A tab's key is
+// "<environment id>/<tab id>".
+let envs = [];                   // [{id, name, kind, target, state, platform, latency, step, error, backend: {claude, sessions, groups, defaultCwd}}]
 let update = null;               // what the hub knows about updates
 let hubSettings = null;          // {checkUpdates, everyDays, channel, startupMessage, page}
 let hubVersion = "", hubPlatform = "", hubStateDir = "";
@@ -61,9 +62,9 @@ const PAGE_DEFAULTS = {
     claude: { startup: false, message: "", args: "", flags: [...FLAGS] },
   },
   lastKind: "claude",
-  // The directory of the last tab started, by environment name.
+  // The directory of the last tab started, by environment id.
   lastCwd: {},
-  // The address of the last browser tab opened, by environment name.
+  // The address of the last browser tab opened, by environment id.
   lastUrl: {},
 };
 // PAGE_STEPS upgrade the page's settings, one version each, like the
@@ -271,17 +272,19 @@ const waiting = (t) => claudeLike(t) && (t.status === "needs-you" || (t.status =
 // a browser tab whose page reloaded by itself (a dev server) counts too.
 const seenNot = (t) => (t.unseen && (t.status === "ready" || t.status === "idle")) || (t.kind === "browser" && !!views.get(t.key)?.fresh);
 const tab = (key) => tabs.find((t) => t.key === key);
-const env = (name) => envs.find((e) => e.name === name);
+const env = (envId) => envs.find((e) => e.id === envId);
+// envName is an environment's name, for the text that shows it.
+const envName = (envId) => env(envId)?.name || envId;
 const dead = (t) => t.status === "exited" || t.status === "stopped";
 // backendOf is an environment's backend state, once its backend has sent one.
-const backendOf = (name) => env(name)?.backend;
-const sessionsOf = (name) => backendOf(name)?.sessions || [];
-const groupsIn = (name) => backendOf(name)?.groups || [];
-const groupOf = (name, id) => groupsIn(name).find((g) => g.id === id);
-const hasClaude = (name) => !!backendOf(name)?.claude?.path;
+const backendOf = (envId) => env(envId)?.backend;
+const sessionsOf = (envId) => backendOf(envId)?.sessions || [];
+const groupsIn = (envId) => backendOf(envId)?.groups || [];
+const groupOf = (envId, id) => groupsIn(envId).find((g) => g.id === id);
+const hasClaude = (envId) => !!backendOf(envId)?.claude?.path;
 // canStart: the environment can start a tab of kind; only a Claude tab
 // needs claude.
-const canStart = (name, kind = "claude") => env(name)?.state === "connected" && (kind !== "claude" || hasClaude(name));
+const canStart = (envId, kind = "claude") => env(envId)?.state === "connected" && (kind !== "claude" || hasClaude(envId));
 // health: ok (connected), problem (failed) or connecting. A missing claude
 // isn't the environment's problem: it is asked about when a Claude tab starts.
 function health(e) {
@@ -316,7 +319,7 @@ const hasStartup = (t) => t.startupMessage?.enabled && t.startupMessage.message;
 // ---------- the tree ----------
 // An environment holds groups and tabs, a group the same, to any depth, in
 // one order (each node's parent and order key, from its backend). Folding
-// is per browser: "env:<env>" and "g:<env>/<group id>".
+// is per browser: "env:<environment id>" and "g:<environment id>/<group id>".
 const collapsed = new Set((() => { try { return JSON.parse(store.get("mux.collapsed") || "[]"); } catch { return []; } })());
 function setCollapsed(key, shut) {
   shut ? collapsed.add(key) : collapsed.delete(key);
@@ -324,19 +327,19 @@ function setCollapsed(key, shut) {
 }
 const byOrder = (a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0);
 // kids are a container's children in order: {group} or {tab}.
-const kids = (name, parent) => [
-  ...groupsIn(name).filter((g) => (g.parent || "") === parent).map((g) => ({ group: g, order: g.order })),
-  ...tabs.filter((t) => t.env === name && (t.parent || "") === parent).map((t) => ({ tab: t, order: t.order })),
+const kids = (envId, parent) => [
+  ...groupsIn(envId).filter((g) => (g.parent || "") === parent).map((g) => ({ group: g, order: g.order })),
+  ...tabs.filter((t) => t.env === envId && (t.parent || "") === parent).map((t) => ({ tab: t, order: t.order })),
 ].sort(byOrder);
 // tabsUnder lists a container's tabs, all the way down, in tree order.
-const tabsUnder = (name, parent) => kids(name, parent).flatMap((k) => (k.tab ? [k.tab] : tabsUnder(name, k.group.id)));
+const tabsUnder = (envId, parent) => kids(envId, parent).flatMap((k) => (k.tab ? [k.tab] : tabsUnder(envId, k.group.id)));
 // pathOf is the groups from the environment down to parent.
-function pathOf(name, parent) {
+function pathOf(envId, parent) {
   const path = [];
-  for (let g = groupOf(name, parent); g; g = groupOf(name, g.parent || "")) path.unshift(g);
+  for (let g = groupOf(envId, parent); g; g = groupOf(envId, g.parent || "")) path.unshift(g);
   return path;
 }
-const placeOf = (name, parent) => [name, ...pathOf(name, parent).map((g) => g.name)].join(" / ");
+const placeOf = (envId, parent) => [envName(envId), ...pathOf(envId, parent).map((g) => g.name)].join(" / ");
 const crumbOf = (t) => placeOf(t.env, t.parent || "");
 // urgent is what a folded group shows: the most urgent tab's dot inside,
 // ring and all.
@@ -348,7 +351,7 @@ function urgent(list) {
   return "";
 }
 // The tabs in the order they show, every environment's, folded or not.
-const visual = () => envs.flatMap((e) => tabsUnder(e.name, ""));
+const visual = () => envs.flatMap((e) => tabsUnder(e.id, ""));
 
 // ---------- icon ----------
 // The small mark (assets/icon/svg/icon-small.svg), with a dot when
@@ -408,7 +411,7 @@ function glyph(kind, t = null) {
 
 // ---------- rendering ----------
 let drag = null;          // the tab or group being dragged: {env, id, kind}; renders wait for the drop
-let dragEnv = null;       // the environment being dragged, by its name
+let dragEnv = null;       // the environment being dragged, by its id
 let editing = null;       // the row being renamed: {fid, fresh}; fresh is a new group, which Esc removes
 let lastBadge = null;
 
@@ -439,17 +442,17 @@ function renderList() {
   const focused = document.activeElement?.closest?.(".trow")?.dataset.fid;
   let html = "";
   for (const e of envs) {
-    const fid = "env:" + e.name;
+    const fid = "env:" + e.id;
     const shut = collapsed.has(fid);
     const word = shut ? envWord(e) : "";
     const h = health(e);
     const name = editing?.fid === fid ? renameBox(fid, e.name, "Environment name") : `<span class="ename" title="${esc(envMeta(e))}">${esc(e.name)}</span>`;
-    html += `<div class="envblock" data-env="${esc(e.name)}" role="none">
-      <div class="trow envhead" role="treeitem" aria-level="1" aria-expanded="${!shut}" tabindex="-1" data-fid="${esc(fid)}" data-kind="env" data-env="${esc(e.name)}" data-node="" data-depth="0" data-path=""
+    html += `<div class="envblock" data-env="${esc(e.id)}" role="none">
+      <div class="trow envhead" role="treeitem" aria-level="1" aria-expanded="${!shut}" tabindex="-1" data-fid="${esc(fid)}" data-kind="env" data-env="${esc(e.id)}" data-node="" data-depth="0" data-path=""
         title="Drag to reorder · right-click for actions" draggable="true">
       <button class="chevbtn" data-toggle="${esc(fid)}" tabindex="-1" aria-label="Fold ${esc(e.name)}">${CHEVRON}</button>${name}<span class="kind">${esc(kindLabel(e))}</span>
       <span class="gap"></span>${word ? `<span class="estate">${word}</span>` : ""}${h === "ok" ? "" : `<span class="hdot ${h}" title="${esc(envMeta(e))}"></span>`}</div>`;
-    if (!shut) html += envNote(e) + walk(e.name, "", 1, []);
+    if (!shut) html += envNote(e) + walk(e.id, "", 1, []);
     html += `</div>`;
   }
   html += `<button class="connectrow" data-connect title="An SSH host, a Docker container or a WSL distro">${PLUG}Connect environment</button>`;
@@ -464,21 +467,21 @@ function renderList() {
 }
 
 // walk renders a container's children at depth; path is its groups' ids.
-function walk(name, parent, depth, path) {
+function walk(envId, parent, depth, path) {
   let html = "";
-  for (const k of kids(name, parent)) {
+  for (const k of kids(envId, parent)) {
     if (k.tab) { html += tabRow(k.tab, depth, path); continue; }
     const g = k.group;
-    const fid = "g:" + name + "/" + g.id;
+    const fid = "g:" + envId + "/" + g.id;
     const shut = collapsed.has(fid);
-    const under = shut ? tabsUnder(name, g.id) : [];
+    const under = shut ? tabsUnder(envId, g.id) : [];
     const dot = shut ? urgent(under) : "";
     const label = editing?.fid === fid ? renameBox(fid, g.name, "Group name") : `<span class="gname">${esc(g.name)}</span>`;
-    html += `<div class="trow glabel" role="treeitem" aria-level="${depth + 1}" aria-expanded="${!shut}" tabindex="-1" data-fid="${esc(fid)}" data-kind="group" data-env="${esc(name)}" data-node="${esc(g.id)}" data-parent="${esc(parent)}" data-depth="${depth}" data-path="${esc(path.join("/"))}"
+    html += `<div class="trow glabel" role="treeitem" aria-level="${depth + 1}" aria-expanded="${!shut}" tabindex="-1" data-fid="${esc(fid)}" data-kind="group" data-env="${esc(envId)}" data-node="${esc(g.id)}" data-parent="${esc(parent)}" data-depth="${depth}" data-path="${esc(path.join("/"))}"
       style="padding-left:${pad(depth) - 2}px" title="Drag to move · double-click to rename · right-click for actions" draggable="true">${guides(depth)}
       <button class="chevbtn" data-toggle="${esc(fid)}" tabindex="-1" aria-label="Fold ${esc(g.name)}">${CHEVRON}</button>${label}
       ${shut ? `${dot ? `<span class="dot ${dot}"></span>` : ""}<span class="count">${under.length}</span>` : ""}</div>`;
-    if (!shut) html += walk(name, g.id, depth + 1, [...path, g.id]);
+    if (!shut) html += walk(envId, g.id, depth + 1, [...path, g.id]);
   }
   return html;
 }
@@ -486,7 +489,7 @@ function walk(name, parent, depth, path) {
 // envNote says what's wrong with an environment, if anything, with what
 // can be done about it.
 function envNote(e) {
-  const n = esc(e.name);
+  const n = esc(e.id);
   if (e.state === "failed") return `<div class="envnote problem">${esc(e.error)} · <button class="link" data-env-act="reconnect" data-env="${n}">Reconnect</button></div>`;
   if (e.state === "connecting") return `<div class="envnote">${esc(e.step ? e.step + "…" : "Connecting…")}</div>`;
   return "";
@@ -611,7 +614,6 @@ function ensureTerm(key) {
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => openLink(uri))); // links in plain text
   term.open(el);
-  // key moves with its environment's name (renameEnvKeys); handlers read it from here.
   const t = { key, term, fit, el, ws: null, closed: false, retry: 0 };
 
   // Shift+Enter: ESC CR, which Claude Code reads as a newline in the prompt.
@@ -753,8 +755,8 @@ function send(t, msg) {
 }
 
 function connect(t) {
-  const { env: name, id } = tab(t.key);
-  const ws = new WebSocket(`ws://${location.host}/env/${encodeURIComponent(name)}/api/sessions/${encodeURIComponent(id)}/term`);
+  const { env: envId, id } = tab(t.key);
+  const ws = new WebSocket(`ws://${location.host}/env/${encodeURIComponent(envId)}/api/sessions/${encodeURIComponent(id)}/term`);
   ws.binaryType = "arraybuffer";
   t.ws = ws;
   ws.onopen = () => {
@@ -1003,7 +1005,7 @@ function notifyTransitions() {
 // ---------- the hub's state ----------
 // refresh rebuilds the flat tab list after any state arrived.
 function refresh() {
-  tabs = envs.flatMap((e) => sessionsOf(e.name).map((s) => ({ ...s, env: e.name, key: e.name + "/" + s.id })));
+  tabs = envs.flatMap((e) => sessionsOf(e.id).map((s) => ({ ...s, env: e.id, key: e.id + "/" + s.id })));
   for (const key of [...terms.keys()]) if (!tab(key)) dropTerm(key);
   for (const key of [...views.keys()]) if (!tab(key)) dropView(key);
   if (selected && !tab(selected)) {
@@ -1081,9 +1083,9 @@ function urlHost(raw) {
   try { return new URL(/:\/\//.test(raw) ? raw : "http://" + raw).host; } catch { return ""; }
 }
 // whereLocalhost says whose localhost a browser tab's page sees.
-function whereLocalhost(name) {
-  const e = env(name);
-  return e?.kind === "local" ? `Opened from ${e.name}, so localhost is ${kindLabel(e)}.` : `Opened from ${name}, so localhost is its localhost.`;
+function whereLocalhost(envId) {
+  const e = env(envId);
+  return e?.kind === "local" ? `Opened from ${e.name}, so localhost is ${kindLabel(e)}.` : `Opened from ${envName(envId)}, so localhost is its localhost.`;
 }
 
 function renderDlg() {
@@ -1202,9 +1204,9 @@ function openNew(at = {}, kind = page.lastKind || "claude") {
   const sel = tab(selected);
   let where = at.env ? at : sel ? { env: sel.env, parent: sel.parent || "", after: sel.id } : null;
   if (!where || !canStart(where.env, "terminal")) {
-    const e = envs.find((x) => canStart(x.name, "terminal"));
-    if (at.env || !e) { say(at.env ? `${at.env} can't start a tab: ${envWord(env(at.env)) || "it isn't connected yet"}.` : "No environment can start a tab yet."); return; }
-    where = { env: e.name, parent: "", after: "" };
+    const e = envs.find((x) => canStart(x.id, "terminal"));
+    if (at.env || !e) { say(at.env ? `${envName(at.env)} can't start a tab: ${envWord(env(at.env)) || "it isn't connected yet"}.` : "No environment can start a tab yet."); return; }
+    where = { env: e.id, parent: "", after: "" };
   }
   if (kind === "claude" && backendOf(where.env) && !hasClaude(where.env)) {
     openMissing(where.env, () => openNew(where, kind));
@@ -1290,13 +1292,13 @@ $("tabForm").addEventListener("submit", async (e) => {
       $("tabDlg").close();
       return;
     }
-    const name = dlg.env;
-    const s = await api(name, "POST", "/api/sessions", { ...body, kind: dlg.kind, name: $("tName").value.trim(), parent: dlg.parent, after: dlg.after });
+    const envId = dlg.env;
+    const s = await api(envId, "POST", "/api/sessions", { ...body, kind: dlg.kind, name: $("tName").value.trim(), parent: dlg.parent, after: dlg.after });
     const lastTabs = { ...page.lastTabs };
     if (dlg.kind === "claude") lastTabs.claude = { startup: dlg.startup, message: $("tStartup").value, args: $("tArgs").value.trim(), flags: FLAGS.filter((f) => dlg.checked.has(f)) };
-    setPage({ lastTabs, lastKind: dlg.kind, ...(browser ? { lastUrl: { ...page.lastUrl, [name]: body.url } } : { lastCwd: { ...page.lastCwd, [name]: body.cwd } }) });
+    setPage({ lastTabs, lastKind: dlg.kind, ...(browser ? { lastUrl: { ...page.lastUrl, [envId]: body.url } } : { lastCwd: { ...page.lastCwd, [envId]: body.cwd } }) });
     $("tabDlg").close();
-    added(name, s);
+    added(envId, s);
   } catch (err) {
     $("tErr").textContent = err.message;
   }
@@ -1305,11 +1307,11 @@ $("tCancel").onclick = () => $("tabDlg").close();
 $("tClose").onclick = async () => { const key = dlg.key; $("tabDlg").close(); await closeTab(key); };
 
 // added shows a tab the backend just made, before its state comes round.
-function added(name, s) {
-  const data = backendOf(name);
+function added(envId, s) {
+  const data = backendOf(envId);
   if (data && !data.sessions.some((x) => x.id === s.id)) data.sessions.push(s);
   refresh();
-  select(name + "/" + s.id);
+  select(envId + "/" + s.id);
 }
 
 // duplicate starts a new tab like t, next to it: a new conversation.
@@ -1366,14 +1368,14 @@ $("hostForm").addEventListener("submit", async (e) => {
 });
 
 // Environment settings: its name, what it is, how it is.
-let envDlgName = "";
-function openEnvSettings(name) {
-  const e = env(name);
+let envDlgId = "";
+function openEnvSettings(envId) {
+  const e = env(envId);
   if (!e) return;
-  envDlgName = name;
+  envDlgId = envId;
   $("eTitle").textContent = "Environment settings";
   $("eMeta").textContent = e.kind === "local" ? KIND_TEXT.local : `${KIND_TEXT[e.kind] || e.kind} ${e.target}`;
-  $("eName").value = name;
+  $("eName").value = e.name;
   $("eName").disabled = e.kind === "local";
   $("eName").title = e.kind === "local" ? "This machine keeps its name" : "";
   $("eRemove").hidden = e.kind === "local";
@@ -1382,13 +1384,13 @@ function openEnvSettings(name) {
   $("envDlg").showModal();
 }
 function renderEnvFacts() {
-  const e = env(envDlgName);
+  const e = env(envDlgId);
   if (!e) { $("envDlg").close(); return; }
-  const n = tabs.filter((t) => t.env === e.name).length;
+  const n = tabs.filter((t) => t.env === e.id).length;
   const status = e.state === "connected" ? (e.kind === "local" ? "connected" : `connected · ${e.latency || "<1"} ms`)
     : e.state === "failed" ? `disconnected: ${e.error}` : e.step ? e.step + "…" : "connecting…";
-  const c = backendOf(e.name)?.claude;
-  const claude = !backendOf(e.name) ? ""
+  const c = backendOf(e.id)?.claude;
+  const claude = !backendOf(e.id) ? ""
     : c?.path ? `<span class="mono">${esc((c.version || "").replace(/\s*\(.*\)$/, ""))} ${esc(home(c.path))}</span>` : "not installed";
   const facts = [["Status", esc(status)], ["Platform", esc((e.platform || "").replace("-", "/"))], ["Claude", claude], ["Tabs", String(n)]];
   $("eFacts").innerHTML = facts.filter(([, v]) => v).map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
@@ -1398,47 +1400,50 @@ $("eFacts").addEventListener("click", (e) => {
   if (b) { $("envDlg").close(); envAct(b.dataset.envAct, b.dataset.env); }
 });
 $("eCancel").onclick = () => $("envDlg").close();
-$("eRemove").onclick = async () => { $("envDlg").close(); await envAct("remove", envDlgName); };
+$("eRemove").onclick = async () => { $("envDlg").close(); await envAct("remove", envDlgId); };
 $("envForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const to = $("eName").value.trim();
   try {
-    if (!$("eName").disabled && to && to !== envDlgName) await renameEnv(envDlgName, to);
+    if (!$("eName").disabled && to && to !== env(envDlgId)?.name) await renameEnv(envDlgId, to);
     $("envDlg").close();
   } catch (err) {
     $("eErr").textContent = err.message;
   }
 });
-async function renameEnv(from, to) {
-  await request("PUT", `/hub/environments/${encodeURIComponent(from)}`, { name: to });
-  renameEnvKeys(from, to);
+// renameEnv changes an environment's name: only its label, as nothing is
+// kept by it.
+async function renameEnv(envId, to) {
+  await request("PUT", `/hub/environments/${encodeURIComponent(envId)}`, { name: to });
 }
 
 // Reconnect, remove, settings.
-async function envAct(what, name) {
+async function envAct(what, envId) {
+  const name = envName(envId);
   if (what === "reconnect") {
-    const n = tabs.filter((t) => t.env === name).length;
+    const n = tabs.filter((t) => t.env === envId).length;
     if (n && !(await sure(`Reconnect ${name}?`, `Its backend starts again: its ${n} tab${n > 1 ? "s are" : " is"} hung up and resumed.`, "Reconnect"))) return;
-    await request("POST", `/hub/environments/${encodeURIComponent(name)}/reconnect`).catch((err) => say(err.message));
+    await request("POST", `/hub/environments/${encodeURIComponent(envId)}/reconnect`).catch((err) => say(err.message));
     return;
   }
   if (what === "remove") {
     if (await sure(`Remove ${name}?`, "It is disconnected and taken off the list. Its tabs are hung up and kept there: connecting it again brings them back.", "Remove")) {
-      await request("DELETE", `/hub/environments/${encodeURIComponent(name)}`).catch((err) => say(err.message));
+      await request("DELETE", `/hub/environments/${encodeURIComponent(envId)}`).catch((err) => say(err.message));
     }
     return;
   }
-  if (what === "settings") openEnvSettings(name);
+  if (what === "settings") openEnvSettings(envId);
 }
 
 // openMissing asks to install claude where an environment hasn't got it,
 // the first time a Claude tab starts there, and goes on to New tab (next)
 // once it is.
-function openMissing(name, next) {
+function openMissing(envId, next) {
   const label = TAB_KIND_TEXT.claude;
-  const installer = backendOf(name)?.claude?.installer || "";
+  const installer = backendOf(envId)?.claude?.installer || "";
+  const name = envName(envId);
   $("iTitle").textContent = `${label} isn't installed on ${name}`;
-  const e = env(name);
+  const e = env(envId);
   $("iMeta").textContent = [e?.kind === "local" ? KIND_TEXT.local : `${KIND_TEXT[e?.kind] || e?.kind} ${e?.target || name}`, (e?.platform || "").replace("-", "/")].filter(Boolean).join(" · ");
   $("iIntro").textContent = installer ? `Install it there to start a ${label} tab; terminal and browser tabs work without it. This runs the official installer:` : `Install it there by hand to start a ${label} tab; terminal and browser tabs work without it.`;
   $("iCmd").textContent = installer;
@@ -1452,7 +1457,7 @@ function openMissing(name, next) {
   const done = () => { $("installDlg").close(); next(); };
   $("iCheck").onclick = async () => {
     try {
-      const c = await api(name, "POST", "/api/claude/check");
+      const c = await api(envId, "POST", "/api/claude/check");
       if (c?.path) done();
       else $("iState").textContent = `Still no claude on ${name}.`;
     } catch (err) {
@@ -1470,7 +1475,7 @@ function openMissing(name, next) {
     let result = { error: "the connection to the installer broke" };
     try {
       // The installer's output comes as JSON lines while it runs.
-      await streamLines(`/env/${encodeURIComponent(name)}/api/claude/install`, (msg) => {
+      await streamLines(`/env/${encodeURIComponent(envId)}/api/claude/install`, (msg) => {
         if (msg.out === undefined) { result = msg; return; }
         const out = $("iOut");
         // eslint-disable-next-line no-control-regex -- the terminal escapes are what it strips
@@ -1481,7 +1486,7 @@ function openMissing(name, next) {
       result = { error: err.message };
     }
     clearInterval(timer);
-    if (result.done && hasClaude(name)) { done(); return; }
+    if (result.done && hasClaude(envId)) { done(); return; }
     $("iState").textContent = `The installer failed after ${Math.round((Date.now() - started) / 1000)} s: ${result.error || "no claude found afterwards"}`;
     $("iRun").disabled = false;
     $("iCheck").hidden = false;
@@ -1726,7 +1731,7 @@ function openPalette(mode = "jump", t = null) {
   $("pIn").value = "";
   $("pIn").placeholder = mode === "move" ? `Move ${t.name} to…` : "Jump to a tab, or type > for actions";
   $("pFoot").innerHTML = mode === "move"
-    ? `<span><kbd>↑↓</kbd> move</span><span><kbd>↵</kbd> move here</span><span class="gap"></span><span>Groups in ${esc(t.env)}</span>`
+    ? `<span><kbd>↑↓</kbd> move</span><span><kbd>↵</kbd> move here</span><span class="gap"></span><span>Groups in ${esc(envName(t.env))}</span>`
     : `<span><kbd>↑↓</kbd> move</span><span><kbd>↵</kbd> open</span><span><kbd>${MOD}⌫</kbd> close tab</span><span class="gap"></span><span>Waiting tabs first</span>`;
   $("palette").classList.add("open");
   renderPalette();
@@ -1751,7 +1756,7 @@ function renderPalette() {
   const item = (inner) => `<button class="item ${i === pal.on ? "on" : ""}" data-i="${i++}">${inner}</button>`;
   if (pal.mode === "move") {
     const t = pal.tab;
-    const all = [{ parent: "", label: t.env }];
+    const all = [{ parent: "", label: envName(t.env) }];
     const add = (parent) => { for (const k of kids(t.env, parent)) if (k.group) { all.push({ parent: k.group.id, label: placeOf(t.env, k.group.id) }); add(k.group.id); } };
     add("");
     const q = raw.trim().toLowerCase();
@@ -1881,14 +1886,14 @@ function toggle(fid) {
 
 // newGroup makes a group named "New group" in a container, after a child of
 // it or at its end, then names it in place: Enter keeps it, Esc removes it.
-async function newGroup(name, parent, after = "") {
+async function newGroup(envId, parent, after = "") {
   try {
-    const g = await api(name, "POST", "/api/groups", { name: "New group", parent, after });
-    const data = backendOf(name);
-    if (data && !groupOf(name, g.id)) data.groups = [...(data.groups || []), g];
-    setCollapsed("env:" + name, false);
-    for (const p of pathOf(name, parent)) setCollapsed("g:" + name + "/" + p.id, false);
-    startRename("g:" + name + "/" + g.id, true);
+    const g = await api(envId, "POST", "/api/groups", { name: "New group", parent, after });
+    const data = backendOf(envId);
+    if (data && !groupOf(envId, g.id)) data.groups = [...(data.groups || []), g];
+    setCollapsed("env:" + envId, false);
+    for (const p of pathOf(envId, parent)) setCollapsed("g:" + envId + "/" + p.id, false);
+    startRename("g:" + envId + "/" + g.id, true);
   } catch (err) {
     say(err.message);
   }
@@ -1901,8 +1906,8 @@ function newGroupNear() {
   if (row) { newGroup(row.dataset.env, row.dataset.parent || "", row.dataset.node); return; }
   const t = tab(selected);
   if (t) { newGroup(t.env, t.parent || "", t.id); return; }
-  const e = envs.find((x) => backendOf(x.name));
-  if (e) newGroup(e.name, "");
+  const e = envs.find((x) => backendOf(x.id));
+  if (e) newGroup(e.id, "");
 }
 
 // ---------- renaming ----------
@@ -1919,15 +1924,15 @@ async function finishRename(input, save) {
   editing = null;
   try {
     if (fid.startsWith("env:")) {
-      const from = fid.slice(4);
-      if (save && to && to !== from) await renameEnv(from, to);
+      const envId = fid.slice(4);
+      if (save && to && to !== env(envId)?.name) await renameEnv(envId, to);
     } else if (fid.startsWith("t:")) {
       const t = tab(fid.slice(2));
       if (save && t && to && to !== t.name) await renameTab(t, to);
     } else {
-      const [name, id] = fid.slice(2).split("/");
-      if (!save && fresh) await api(name, "DELETE", `/api/groups/${id}`);
-      else if (save && to && to !== groupOf(name, id)?.name) await api(name, "PUT", `/api/groups/${id}`, { name: to });
+      const [envId, id] = fid.slice(2).split("/");
+      if (!save && fresh) await api(envId, "DELETE", `/api/groups/${id}`);
+      else if (save && to && to !== groupOf(envId, id)?.name) await api(envId, "PUT", `/api/groups/${id}`, { name: to });
     }
   } catch (err) {
     say(err.message);
@@ -1950,30 +1955,6 @@ async function renameTab(t, name) {
   const s = sessionsOf(t.env).find((x) => x.id === t.id);
   if (s) s.name = name;
   render();
-}
-
-// renameEnvKeys carries what this page keeps by environment name over to
-// the new one: folded rows, the last directory, the open terminals (tab keys
-// start with the name) and the selection.
-function renameEnvKeys(from, to) {
-  for (const k of [...collapsed]) {
-    if (k === "env:" + from) { setCollapsed(k, false); setCollapsed("env:" + to, true); }
-    if (k.startsWith("g:" + from + "/")) { setCollapsed(k, false); setCollapsed("g:" + to + k.slice(2 + from.length), true); }
-  }
-  if (page.lastCwd[from]) {
-    const { [from]: cwd, ...rest } = page.lastCwd;
-    setPage({ lastCwd: { ...rest, [to]: cwd } });
-  }
-  if (page.lastUrl?.[from]) {
-    const { [from]: url, ...rest } = page.lastUrl;
-    setPage({ lastUrl: { ...rest, [to]: url } });
-  }
-  const moved = (key) => (key.startsWith(from + "/") ? to + key.slice(from.length) : key);
-  for (const map of [terms, lastStatus]) {
-    for (const [k, v] of [...map]) if (moved(k) !== k) { map.delete(k); map.set(moved(k), v); }
-  }
-  for (const t of terms.values()) t.key = moved(t.key);
-  if (selected && moved(selected) !== selected) { selected = moved(selected); selection.set(selected); }
 }
 
 // ---------- moving ----------
@@ -2057,18 +2038,18 @@ $("list").addEventListener("drop", async (e) => {
   if (he) {
     e.preventDefault();
     if (he.dataset.env === dragEnv) return;
-    const names = envs.map((x) => x.name).filter((n) => n !== dragEnv);
-    names.splice(names.indexOf(he.dataset.env) + (dropSide(he, e) === "after" ? 1 : 0), 0, dragEnv);
-    envs = names.map((n) => envs.find((x) => x.name === n));
-    await request("PUT", "/hub/environments/order", { names }).catch((err) => say(err.message));
+    const ids = envs.map((x) => x.id).filter((id) => id !== dragEnv);
+    ids.splice(ids.indexOf(he.dataset.env) + (dropSide(he, e) === "after" ? 1 : 0), 0, dragEnv);
+    envs = ids.map((id) => env(id));
+    await request("PUT", "/hub/environments/order", { ids }).catch((err) => say(err.message));
     return;
   }
   const at = nodeDrop(e);
   if (!at) return;
   e.preventDefault();
-  const { env: name, id } = drag;
+  const { env: envId, id } = drag;
   if (at.into) setCollapsed(at.into.dataset.fid, false);
-  await place(name, id, { parent: at.parent, before: at.before || "", after: at.after || "" });
+  await place(envId, id, { parent: at.parent, before: at.before || "", after: at.after || "" });
 });
 $("list").addEventListener("dragend", () => {
   dragEnv = null;
@@ -2076,8 +2057,8 @@ $("list").addEventListener("dragend", () => {
   clearDrop();
   render();
 });
-async function place(name, id, where) {
-  await api(name, "PUT", `/api/nodes/${id}/place`, where).catch((err) => say(err.message));
+async function place(envId, id, where) {
+  await api(envId, "PUT", `/api/nodes/${id}/place`, where).catch((err) => say(err.message));
 }
 // ---------- the tree by keyboard ----------
 // ↑/↓ move, → unfolds or steps in, ← folds or steps out, Enter opens a tab
@@ -2254,14 +2235,14 @@ function closeRow() {
 // act runs one action on a target.
 async function act(what, target) {
   const t = target.kind === "tab" ? tab(target.key) : null;
-  const name = t?.env ?? target.env;
+  const envId = t?.env ?? target.env;
   const parent = target.kind === "group" ? target.id : "";
   try {
     if (what === "start") {
-      await api(name, "POST", `/api/sessions/${t.id}/start`);
+      await api(envId, "POST", `/api/sessions/${t.id}/start`);
       terms.get(t.key)?.term.focus();
     } else if (what === "restart") {
-      if (t.status !== "working" || await sure(`Restart ${t.name}?`, "It is working: the turn in progress is cut off. Its conversation continues.", "Restart")) await api(name, "POST", `/api/sessions/${t.id}/restart`);
+      if (t.status !== "working" || await sure(`Restart ${t.name}?`, "It is working: the turn in progress is cut off. Its conversation continues.", "Restart")) await api(envId, "POST", `/api/sessions/${t.id}/restart`);
     } else if (what === "reload") {
       pageCmd(t.key, "reload");
     } else if (what === "copy-address") {
@@ -2281,16 +2262,16 @@ async function act(what, target) {
     } else if (what === "fold") {
       toggle(target.fid);
     } else if (what === "delete-group") {
-      await api(name, "DELETE", `/api/groups/${target.id}`); // what it held moves up; no tab closes
+      await api(envId, "DELETE", `/api/groups/${target.id}`); // what it held moves up; no tab closes
     } else if (what === "new-tab") {
-      openNew({ env: name, parent, after: "" });
+      openNew({ env: envId, parent, after: "" });
     } else if (what.startsWith("new-") && TAB_KINDS.includes(what.slice(4))) {
-      const at = target.kind === "plus" ? {} : t ? { env: name, parent: t.parent || "", after: t.id } : { env: name, parent, after: "" };
+      const at = target.kind === "plus" ? {} : t ? { env: envId, parent: t.parent || "", after: t.id } : { env: envId, parent, after: "" };
       openNew(at, what.slice(4));
     } else if (what === "new-group") {
-      await newGroup(name, parent);
+      await newGroup(envId, parent);
     } else if (what.startsWith("env-")) {
-      envAct(what.slice(4), name);
+      envAct(what.slice(4), envId);
     }
   } catch (err) {
     say(err.message);
@@ -2376,9 +2357,9 @@ window.addEventListener("keydown", (e) => {
   if (mod && e.shiftKey && !e.altKey && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
     const row = document.activeElement?.closest?.(".trow");
     const t = tab(selected);
-    const name = row && row.dataset.kind !== "env" ? row.dataset.env : t?.env;
+    const envId = row && row.dataset.kind !== "env" ? row.dataset.env : t?.env;
     const id = row && row.dataset.kind !== "env" ? row.dataset.node : t?.id;
-    if (name && id) { e.preventDefault(); e.stopPropagation(); shift(name, id, e.code === "ArrowUp" ? -1 : 1); }
+    if (envId && id) { e.preventDefault(); e.stopPropagation(); shift(envId, id, e.code === "ArrowUp" ? -1 : 1); }
     return;
   }
   if (e.key === "Escape") { closeMenu(); return; }
@@ -2393,13 +2374,13 @@ window.addEventListener("keydown", (e) => {
 }, true);
 
 // shift moves a tab or a group one place up or down among its siblings.
-function shift(name, id, dir) {
-  const node = groupOf(name, id) || tabs.find((t) => t.env === name && t.id === id);
+function shift(envId, id, dir) {
+  const node = groupOf(envId, id) || tabs.find((t) => t.env === envId && t.id === id);
   if (!node) return;
-  const sib = kids(name, node.parent || "").map((k) => (k.group || k.tab).id);
+  const sib = kids(envId, node.parent || "").map((k) => (k.group || k.tab).id);
   const i = sib.indexOf(id);
   const other = sib[i + dir];
-  if (other) place(name, id, { parent: node.parent || "", before: dir < 0 ? other : "", after: dir > 0 ? other : "" });
+  if (other) place(envId, id, { parent: node.parent || "", before: dir < 0 ? other : "", after: dir > 0 ? other : "" });
 }
 
 // The sidebar's right edge drags to resize it, 200–480 px, showing the

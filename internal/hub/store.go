@@ -87,7 +87,7 @@ func openStore(dir string) (*store, error) {
 	}
 	st.s.Version = hubChain.Version()
 	if !slices.ContainsFunc(st.s.Environments, func(e EnvConfig) bool { return e.Kind == KindLocal }) {
-		st.s.Environments = append([]EnvConfig{{Name: "local", Kind: KindLocal}}, st.s.Environments...)
+		st.s.Environments = append([]EnvConfig{{ID: localID, Name: "local", Kind: KindLocal}}, st.s.Environments...)
 	}
 	if upgraded || data == nil {
 		st.change(func(*hubState) {})
