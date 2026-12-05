@@ -30,6 +30,10 @@ fi
 mv -f "$state/claude-mux.new" "$state/claude-mux"
 for f in "$bin"/*.new; do mv -f "$f" "${f%.new}"; done
 nohup "$state/claude-mux" -headless -backend-dir "$bin" -cwd "${CLAUDE_MUX_CWD:-$HOME}" >"$state/hub.log" 2>&1 </dev/null &
-until [ "$(curl -s "$url/env/local/api/state" | jq -r '.sessions | type' 2>/dev/null)" = array ]; do sleep 0.2; done
-curl -s "$url/env/local/api/state" | jq -r '.sessions[] | "resumed \(.name)"'
-echo "claude-mux on $url"
+# The hub's API takes only requests with its key, a secret of each start,
+# which the hub writes in its lock file (pid, address, key), readable by you
+# only. Read again until the new hub has written its own.
+state_of_local() { curl -s -H "X-Claude-Mux-Key: $(awk '{print $3}' "$state/hub.lock" 2>/dev/null)" "$url/env/local/api/state"; }
+until [ "$(state_of_local | jq -r '.sessions | type' 2>/dev/null)" = array ]; do sleep 0.2; done
+state_of_local | jq -r '.sessions[] | "resumed \(.name)"'
+echo "claude-mux on $url; to open its page with the key: $state/claude-mux -headless -open"

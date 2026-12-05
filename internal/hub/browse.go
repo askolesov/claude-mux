@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
@@ -39,6 +41,15 @@ import (
 // login outlives the proxy's port and a rename of the environment. And a page of another proxy can't write to
 // this one: a request from another origin that changes something (not a
 // GET or HEAD, or a WebSocket) is refused.
+//
+// Every request to a proxy needs its key, a cookie of its own (keyCookie)
+// that only the window gets: any program on this machine can reach the
+// port, a container (host.docker.internal) among them, and through it the
+// environment's own localhost. The hub hands the window an entry address
+// with a one-time key (enter) for the page, the proxy trades that for the
+// cookie, HttpOnly, and sends the browser on to the page. The cookie goes to
+// every port of 127.0.0.1 like the rest, so it is named after the proxy's
+// port, and no site gets it: the proxy sends a site only its own cookies.
 
 //go:embed web/page-agent.js
 var pageAgent []byte
@@ -46,6 +57,13 @@ var pageAgent []byte
 // agentPath is where a page's proxy serves the agent, which reports the
 // page's address to the window and takes back, forward and reload from it.
 const agentPath = "/__claude-mux/agent.js"
+
+// enterPath is where the window enters a page proxy (enter).
+const enterPath = "/__claude-mux/enter"
+
+// enterFor is how long an entry address holds: the frame loads it at once,
+// the default browser (Open in browser) within seconds.
+const enterFor = 2 * time.Minute
 
 // cookiePlaceholder is where page-agent.js gets its proxy's cookie prefix.
 const cookiePlaceholder = "__CLAUDE_MUX_COOKIE_PREFIX__"
@@ -65,10 +83,13 @@ type page struct {
 	origins []string // the origins its own pages send: origin, and by the name localhost
 	cookies string   // the prefix of its cookies in the browser
 	agent   []byte   // page-agent.js with that prefix
+	key     string   // the value of its key cookie, a secret of its own
+	keyName string   // the key cookie's name: cmux-key-<port>
 
-	mu   sync.Mutex
-	busy int       // requests in progress, a WebSocket among them
-	last time.Time // when the last one ended
+	mu      sync.Mutex
+	busy    int                  // requests in progress, a WebSocket among them
+	last    time.Time            // when the last one ended
+	entries map[string]time.Time // the one-time keys of entry addresses, and until when they hold
 }
 
 // pages are the page proxies the hub runs, by environment and origin.
@@ -82,8 +103,8 @@ func pageKey(e *Env, u *url.URL) string { return fmt.Sprintf("%p %s://%s", e, u.
 
 // open is the page proxy for an environment's address, started the first
 // time a tab opens that origin (and stopped when no tab is at it any more,
-// closeUnused); it answers the proxy's address for the
-// real one (same path, query and fragment).
+// closeUnused); it answers the entry address that leads to the proxy's
+// address for the real one (same path, query and fragment).
 func (ps *pages) open(e *Env, raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -102,9 +123,57 @@ func (ps *pages) open(e *Env, raw string) (string, error) {
 		}
 		ps.all[key] = p
 	}
-	local := *u
-	local.Scheme, local.Host = "http", strings.TrimPrefix(p.origin, "http://")
-	return local.String(), nil
+	return p.entry(u), nil
+}
+
+// entry is an address that leads a browser to u on the proxy, with a
+// one-time key that sets the proxy's key cookie (enter). The fragment stays
+// on the entry address: a browser carries it over the redirect.
+func (p *page) entry(u *url.URL) string {
+	k := rand.Text()
+	now := time.Now()
+	p.mu.Lock()
+	for old, until := range p.entries {
+		if now.After(until) {
+			delete(p.entries, old)
+		}
+	}
+	p.entries[k] = now.Add(enterFor)
+	p.mu.Unlock()
+	addr := p.origin + enterPath + "?key=" + k + "&to=" + url.QueryEscape(u.RequestURI())
+	if u.Fragment != "" {
+		addr += "#" + u.EscapedFragment()
+	}
+	return addr
+}
+
+// enter takes an entry address's one-time key, once, and answers with the
+// proxy's key cookie and a redirect to the page it leads to.
+func (p *page) enter(w http.ResponseWriter, r *http.Request) {
+	k := r.URL.Query().Get("key")
+	p.mu.Lock()
+	until, ok := p.entries[k]
+	delete(p.entries, k)
+	p.mu.Unlock()
+	if !ok || time.Now().After(until) {
+		http.Error(w, "forbidden: an entry address works once; open the page from claude-mux again", http.StatusForbidden)
+		return
+	}
+	// Only a path on this proxy: "//host" and "/\host" are other hosts to a browser.
+	to := r.URL.Query().Get("to")
+	if !strings.HasPrefix(to, "/") || strings.HasPrefix(to, "//") || strings.HasPrefix(to, "/\\") {
+		to = "/"
+	}
+	http.SetCookie(w, &http.Cookie{Name: p.keyName, Value: p.key, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Location", to)
+	w.WriteHeader(http.StatusSeeOther)
+}
+
+// hasKey says whether a request carries the proxy's key cookie.
+func (p *page) hasKey(r *http.Request) bool {
+	c, err := r.Cookie(p.keyName)
+	return err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(p.key)) == 1
 }
 
 // closeUnused stops the page proxies that no tab is at any more: their
@@ -193,7 +262,8 @@ func startPage(e *Env, target *url.URL) (*page, error) {
 	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 	sum := sha256.Sum256([]byte(e.Config().ID + " " + target.Scheme + "://" + target.Host))
 	p := &page{env: e, target: target, ln: ln, origin: "http://" + ln.Addr().String(),
-		cookies: "cmx" + hex.EncodeToString(sum[:4]) + "~", last: time.Now()}
+		cookies: "cmx" + hex.EncodeToString(sum[:4]) + "~", last: time.Now(),
+		key: rand.Text(), keyName: "cmux-key-" + port, entries: map[string]time.Time{}}
 	p.origins = []string{p.origin, "http://localhost:" + port}
 	p.agent = bytes.Replace(pageAgent, []byte(cookiePlaceholder), []byte(p.cookies), 1)
 	proxy := &httputil.ReverseProxy{
@@ -240,6 +310,14 @@ func startPage(e *Env, target *url.URL) (*page, error) {
 		}
 		if !p.sameOrigin(r) {
 			http.Error(w, "forbidden: a request from another origin", http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == enterPath {
+			p.enter(w, r)
+			return
+		}
+		if !p.hasKey(r) {
+			http.Error(w, "forbidden: this page opens from a browser tab in claude-mux", http.StatusForbidden)
 			return
 		}
 		if r.URL.Path == agentPath {

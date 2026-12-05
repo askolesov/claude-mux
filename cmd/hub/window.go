@@ -5,12 +5,54 @@ package main
 import (
 	"context"
 	"runtime"
+	"sync"
 
+	"github.com/askolesov/claude-mux/internal/hub"
 	webview "github.com/webview/webview_go"
 )
 
 // The windows are made and run on the main thread, as macOS insists.
 func init() { runtime.LockOSThread() }
+
+// mainThread runs functions on the main thread for the page's requests
+// (desktop): window sets it as it makes the first window, before any page
+// loads, so before a page can ask for anything. newWindow, which opens
+// another window, is called only there.
+var mainThread struct {
+	sync.Mutex
+	dispatch  func(func())
+	newWindow func()
+}
+
+// onMain runs f on the main thread, through the first window's message loop.
+func onMain(f func()) {
+	mainThread.Lock()
+	dispatch := mainThread.dispatch
+	mainThread.Unlock()
+	if dispatch != nil {
+		dispatch(f)
+	}
+}
+
+// desktop is what the window does for its page, which asks the hub over
+// HTTP (hub.Desktop). Nothing is bound into the web view: webview runs a
+// bound function's answer as script in the page, and takes calls from any
+// frame, a browser tab's page among them, whose call id would land in that
+// script. With no binding it runs nothing a frame sends.
+func desktop() *hub.Desktop {
+	return &hub.Desktop{
+		Notify: notify,
+		Open:   openLink,
+		// The pasteboard is read on the main thread, as AppKit wants.
+		Paths: func(from string) []string {
+			paths := make(chan []string, 1)
+			onMain(func() { paths <- filePaths(from) })
+			return <-paths
+		},
+		Badge:     func(label string) { onMain(func() { badge(label) }) },
+		NewWindow: func() { onMain(func() { mainThread.newWindow() }) },
+	}
+}
 
 // window shows the page in a window of its own, the system's web view, and
 // in any more the page opens (New window, ⌘N), until the last is closed or
@@ -40,15 +82,15 @@ func window(ctx context.Context, url string) {
 	}
 	make1 = func() {
 		w := webview.New(false)
+		if len(all) == 0 {
+			mainThread.Lock()
+			mainThread.dispatch, mainThread.newWindow = w.Dispatch, open
+			mainThread.Unlock()
+		}
 		all = append(all, w)
 		unloadOnClose(w.Window())
 		w.SetTitle("claude-mux")
 		w.SetSize(1400, 900, webview.HintNone)
-		_ = w.Bind("cmuxNotify", notify)
-		_ = w.Bind("cmuxOpen", openLink)
-		_ = w.Bind("cmuxPaths", filePaths)
-		_ = w.Bind("cmuxBadge", func(label string) { w.Dispatch(func() { badge(label) }) })
-		_ = w.Bind("cmuxNewWindow", func() { w.Dispatch(open) })
 		w.Navigate(url)
 	}
 	open()

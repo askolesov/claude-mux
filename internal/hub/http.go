@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"crypto/subtle"
 	"errors"
 	"io/fs"
 	"net"
@@ -13,13 +14,24 @@ import (
 )
 
 // handler serves the hub's API, over its Hub; the page reaches it from this
-// machine only (localOnly).
-type handler struct{ hub *Hub }
+// machine only (localOnly), with the hub's key (keyed).
+type handler struct {
+	hub     *Hub
+	key     string
+	desktop *Desktop
+}
+
+// KeyHeader carries the hub's key on the page's requests; a WebSocket,
+// which can't have headers of its own, has it in its query (key=…).
+const KeyHeader = "X-Claude-Mux-Key"
 
 // Handler serves the page at /, the hub's own API under /hub/, and each
-// environment's backend under /env/<id>/, with the prefix cut.
-func (h *Hub) Handler() http.Handler {
-	hh := handler{hub: h}
+// environment's backend under /env/<id>/, with the prefix cut. Everything
+// but the page's own files (index.html, its script, styles and fonts, which
+// hold no secrets) needs key; the window does what d offers (/hub/desktop),
+// none for nil.
+func (h *Hub) Handler(key string, d *Desktop) http.Handler {
+	hh := handler{hub: h, key: key, desktop: d}
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery(), localOnly)
@@ -31,7 +43,7 @@ func (h *Hub) Handler() http.Handler {
 	r.StaticFileFS("/style.css", "style.css", http.FS(web))
 	r.StaticFS("/vendor", http.FS(vendor))
 
-	hub := r.Group("/hub")
+	hub := r.Group("/hub", hh.keyed)
 	hub.GET("/ws", hh.state)
 	hub.GET("/info", hh.info)
 	hub.POST("/open-log", hh.openLog)
@@ -47,8 +59,14 @@ func (h *Hub) Handler() http.Handler {
 	hub.POST("/update/install", hh.install)
 	hub.POST("/update/seen", hh.seenWhatsNew)
 	hub.POST("/browse", hh.browse)
+	desktop := hub.Group("/desktop", hh.hasDesktop)
+	desktop.POST("/notify", hh.notify)
+	desktop.POST("/open", hh.openLink)
+	desktop.POST("/paths", hh.filePaths)
+	desktop.POST("/badge", hh.badge)
+	desktop.POST("/window", hh.newWindow)
 
-	r.Any("/env/:id/*path", hh.toEnv)
+	r.Any("/env/:id/*path", hh.keyed, hh.toEnv)
 	return r
 }
 
@@ -88,7 +106,8 @@ func (hh handler) state(c *gin.Context) {
 		}
 		return gin.H{"version": h.version, "platform": runtime.GOOS + "-" + runtime.GOARCH,
 			"kinds": h.connectors.Kinds(), "stateDir": h.stateDir,
-			"envs": views, "update": h.updates.View(), "settings": h.st.get().Settings}
+			"envs": views, "update": h.updates.View(), "settings": h.st.get().Settings,
+			"desktop": hh.desktop != nil}
 	})
 }
 
@@ -199,6 +218,67 @@ func (hh handler) browse(c *gin.Context) {
 	respond(c, gin.H{"url": u}, err)
 }
 
+// hasDesktop turns away the window's own requests (/hub/desktop) when
+// there is no window: the page in the browser uses the browser's own.
+func (hh handler) hasDesktop(c *gin.Context) {
+	if hh.desktop == nil {
+		c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "no window of claude-mux's own here"})
+	}
+}
+
+// notify posts a notification for the page: the app's web view has no
+// Notification API of its own.
+func (hh handler) notify(c *gin.Context) {
+	var req struct {
+		Title string `json:"title" binding:"required"`
+		Body  string `json:"body"`
+	}
+	if bind(c, &req) {
+		hh.desktop.Notify(req.Title, req.Body)
+		respond(c, nil, nil)
+	}
+}
+
+// openLink opens a link clicked in a terminal, or a browser tab's page, in
+// the default browser: the window's web view opens no windows of its own.
+func (hh handler) openLink(c *gin.Context) {
+	var req struct {
+		URL string `json:"url" binding:"required"`
+	}
+	if bind(c, &req) {
+		respond(c, nil, hh.desktop.Open(req.URL))
+	}
+}
+
+// filePaths gives the paths of the files just dropped on the window or
+// copied, which a web page never learns: a local tab then gets the files
+// where they are.
+func (hh handler) filePaths(c *gin.Context) {
+	var req struct {
+		From string `json:"from" binding:"required,oneof=drag clipboard"`
+	}
+	if bind(c, &req) {
+		respond(c, gin.H{"paths": hh.desktop.Paths(req.From)}, nil)
+	}
+}
+
+// badge sets the Dock icon's badge: the count of tabs that wait, or "".
+func (hh handler) badge(c *gin.Context) {
+	var req struct {
+		Label string `json:"label"`
+	}
+	if bind(c, &req) {
+		hh.desktop.Badge(req.Label)
+		respond(c, nil, nil)
+	}
+}
+
+// newWindow opens another window of the app's own on this hub.
+func (hh handler) newWindow(c *gin.Context) {
+	hh.desktop.NewWindow()
+	respond(c, nil, nil)
+}
+
 // toEnv forwards a request to an environment's backend, with
 // /env/<id> cut from its path.
 func (hh handler) toEnv(c *gin.Context) {
@@ -230,6 +310,33 @@ func localOnly(c *gin.Context) {
 		!strings.HasPrefix(c.ContentType(), "application/json") {
 		c.AbortWithStatus(http.StatusUnsupportedMediaType)
 		return
+	}
+	c.Next()
+}
+
+// keyed turns away a request without the hub's key, the secret of this start
+// that only the windows it opens get (in the page's address): the port takes
+// connections from any program on this machine, other users' and a
+// container's (host.docker.internal) among them, which can name the host
+// 127.0.0.1 and send no Origin, and the API starts processes. The key is
+// taken out of the request once checked, so it reaches no backend and no
+// log.
+func (hh handler) keyed(c *gin.Context) {
+	r := c.Request
+	got := r.Header.Get(KeyHeader)
+	q := r.URL.Query()
+	if got == "" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		got = q.Get("key")
+	}
+	if hh.key == "" || subtle.ConstantTimeCompare([]byte(got), []byte(hh.key)) != 1 {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "no key: open claude-mux again"})
+		return
+	}
+	r.Header.Del(KeyHeader)
+	if q.Has("key") {
+		q.Del("key")
+		r.URL.RawQuery = q.Encode()
+		r.RequestURI = r.URL.RequestURI()
 	}
 	c.Next()
 }
