@@ -193,11 +193,33 @@ func (m *Manager) Start(id string) error {
 	if err != nil {
 		return err
 	}
-	if s.running() {
+	// Two Starts at once (Enter twice on a dead tab, two windows) must run
+	// one process: the first claims the tab until its process runs (start).
+	s.mu.Lock()
+	busy := s.proc != nil || s.starting
+	if !busy {
+		s.starting = true
+	}
+	s.mu.Unlock()
+	if busy {
 		return errRunning
 	}
+	if err := m.run(s); err != nil {
+		s.mu.Lock()
+		s.starting = false
+		s.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// run is Start's work, once the tab is claimed.
+func (m *Manager) run(s *Session) error {
 	if !s.Kind.process() {
 		// A page: nothing runs here until the window opens it.
+		s.mu.Lock()
+		s.starting = false
+		s.mu.Unlock()
 		s.setStatus(StatusIdle)
 		m.changes.Notify()
 		return nil
