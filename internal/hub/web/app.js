@@ -115,6 +115,7 @@ function upgradePage(saved) {
 let page = upgradePage((() => { try { return JSON.parse(store.get("mux.page") || "{}"); } catch { return {}; } })());
 let saving = null; // the settings changed here that the hub hasn't confirmed yet
 let saveTimer = 0;
+let hubSaved = null; // the settings as the hub last sent them
 
 function setPage(patch) {
   page = { ...page, ...patch };
@@ -127,7 +128,9 @@ function setPage(patch) {
 // last change: only those, so what another window or the hub itself changed
 // meanwhile stays (PUT /hub/settings changes the fields it names). The
 // page's own settings go whole. Until the hub has answered, its state
-// doesn't overwrite them here.
+// doesn't overwrite them here. One the hub refuses is dropped, and the
+// window shows the hub's settings again: kept, it would go out with every
+// later change and fail that too.
 function saveSettings(patch) {
   hubSettings = { ...(hubSettings || {}), ...patch, page };
   saving = { ...saving, ...patch };
@@ -135,9 +138,31 @@ function saveSettings(patch) {
   saveTimer = setTimeout(async () => {
     const sent = saving;
     if (!hubSettings.everyDays) { saving = null; return; } // the hub's settings haven't come yet
-    await request("PUT", "/hub/settings", { ...sent, page }).catch((err) => say(err.message));
+    const ok = await request("PUT", "/hub/settings", { ...sent, page }).then(() => true, (err) => {
+      say(err.message); // not awaited: the window keeps following the hub while it shows
+      return false;
+    });
     if (saving === sent) saving = null; // else a change made meanwhile goes next
+    else if (!ok) {
+      for (const k of Object.keys(sent)) if (saving[k] === sent[k]) delete saving[k];
+      if (!Object.keys(saving).length) saving = null;
+    }
+    if (!ok && !saving) {
+      applyHubSettings();
+      if ($("setDlg").open) renderSettings();
+    }
   }, 300);
+}
+
+// applyHubSettings shows the settings as the hub last sent them, the page's
+// own upgraded to this version (and saved back, if that changed them).
+function applyHubSettings() {
+  hubSettings = hubSaved;
+  const saved = hubSaved?.page || {};
+  page = upgradePage(saved);
+  store.set("mux.page", JSON.stringify(page));
+  if (!hubSaved?.page || saved.version !== page.version) saveSettings({});
+  applyPage();
 }
 
 function applyPage() {
@@ -1044,14 +1069,8 @@ function streamHub() {
     envs = hub.envs || [];
     update = hub.update;
     setTimeout(maybeWhatsNew, 0);
-    if (!saving) {
-      hubSettings = hub.settings;
-      const saved = hub.settings?.page || {};
-      page = upgradePage(saved);
-      store.set("mux.page", JSON.stringify(page));
-      if (!hub.settings?.page || saved.version !== page.version) saveSettings({});
-      applyPage();
-    }
+    hubSaved = hub.settings;
+    if (!saving) applyHubSettings();
     refresh();
     if ($("setDlg").open && !$("setDlg").contains(document.activeElement?.matches("input, select, textarea") ? document.activeElement : null)) renderSettings();
   };
@@ -1617,7 +1636,7 @@ function renderSettings() {
     <div class="ssec">Tabs</div>
     ${closeRow()}
     ${swRow("Startup message for every Claude tab", startup.enabled, `id="sStartup"`)}
-    <textarea id="sStartupText" class="stext" rows="2" aria-label="Startup message for every Claude tab"
+    <textarea id="sStartupText" class="stext" rows="2" maxlength="4000" aria-label="Startup message for every Claude tab"
       placeholder="Sent first, before a tab's own, whenever claude starts again in any tab" ${startup.enabled ? "" : "hidden"}>${esc(startup.message || "")}</textarea>
     <div class="ssec">Notifications</div>
     ${pageSw("notifyNeeds", "When a tab needs me")}
