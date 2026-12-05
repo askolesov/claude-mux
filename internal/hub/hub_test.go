@@ -100,7 +100,7 @@ func TestPagePolicy(t *testing.T) {
 	if csp == nil {
 		t.Fatal("no Content-Security-Policy")
 	}
-	for _, want := range []string{"default-src 'self'", "script-src 'self';", "frame-src http://127.0.0.1:*"} {
+	for _, want := range []string{"default-src 'self'", "script-src 'self';", "frame-src http: https:;"} {
 		if !strings.Contains(csp[1], want) {
 			t.Errorf("the policy lacks %q: %s", want, csp[1])
 		}
