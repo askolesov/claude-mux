@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -31,12 +32,23 @@ import (
 // installs the backends of the same release.
 var version = "dev"
 
+// gui is whether the hub was started from Finder or Explorer rather than a
+// terminal (startedByOS), decided first thing in main.
+var gui bool
+
+// startedByOSEnv tells an update's relaunch how the hub it replaces was
+// started: "1" from Finder or Explorer, "0" from a terminal. The relaunch is
+// that hub's detached child, or the app opened by `open`, and would look
+// started by the OS either way.
+const startedByOSEnv = "CLAUDE_MUX_STARTED_BY_OS"
+
 func main() {
 	home, _ := os.UserHomeDir()
 	cwd, _ := os.Getwd()
+	gui = startedByOS(os.Getenv("TERM"), os.Getppid(), os.Getenv(startedByOSEnv))
+	_ = os.Unsetenv(startedByOSEnv) // for this start only, not the tabs
 	// Started from Finder or Explorer rather than a terminal, the directory
 	// is / or the program's own.
-	gui := startedByOS(os.Getenv("TERM"), os.Getppid())
 	if gui {
 		cwd = home
 	}
@@ -73,14 +85,25 @@ func main() {
 	lock, err := lockfile.Acquire(filepath.Join(stateDir, "hub.lock"), fmt.Sprintf("%d %s %s", os.Getpid(), *addr, key))
 	if holder, held := lockfile.IsHeld(err); held {
 		pid, other, otherKey := parseHolder(holder)
-		if other != "" && (!*headless || *open) && answers("http://"+other, otherKey) {
-			// The running hub's page, in a window or the browser.
-			if *headless {
-				_ = sysproc.Open(pageURL("http://"+other, otherKey))
-			} else {
-				window(ctx, pageURL("http://"+other, otherKey))
+		if other != "" && (!*headless || *open) {
+			if hasDesktop, ok := running("http://"+other, otherKey); ok {
+				// The running hub's page, in a window or the browser.
+				page := pageURL("http://"+other, otherKey)
+				if inWindow(*headless, desktop() != nil, hasDesktop) {
+					window(ctx, page)
+					return
+				}
+				if !*headless && !hasDesktop {
+					log.Print("claude-mux: the running hub has no window of its own (it was started with -headless), " +
+						"so links, notifications and New window would do nothing in one: opening its page in the browser")
+				}
+				gone, err := openInBrowser(stateDir, page, sysproc.Open)
+				if err != nil {
+					fail(err)
+				}
+				<-gone
+				return
 			}
-			return
 		}
 		fail(fmt.Errorf("claude-mux is already running for %s (pid %s, http://%s)", stateDir, pid, other))
 	}
@@ -92,6 +115,7 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
+	removePageFiles(stateDir) // what a hub that ended early left
 	backends := hub.Backends{Dir: *backendDir, Version: version, Cache: filepath.Join(stateDir, "cache")}
 	connectors := hub.Connectors{SSH: strings.Fields(*ssh), Docker: strings.Fields(*docker), WSL: strings.Fields(*wsl)}
 	h, err := hub.New(stateDir, backends, connectors, *defaultCwd)
@@ -111,18 +135,21 @@ func main() {
 	}
 	go func() { <-h.Restart(); cancel() }() // an update is installed
 	switch {
-	case !*headless:
+	case desk != nil:
 		window(ctx, pageURL(url, key)) // until the last window closes
-	case *open:
-		_ = sysproc.Open(pageURL(url, key))
+	case !*headless || *open: // a build without a window has the browser
+		if _, err := openInBrowser(stateDir, pageURL(url, key), sysproc.Open); err != nil {
+			log.Print("claude-mux: ", err)
+		}
 		fallthrough
 	default:
 		<-ctx.Done()
 	}
 	stop()
+	removePageFiles(stateDir)
 	_ = lock.Close() // the update starting next takes it
 	if argv := h.Relaunch(); argv != nil {
-		cmd := sysproc.Detach(exec.Command(argv[0], argv[1:]...))
+		cmd := sysproc.Detach(relaunch(argv, *defaultCwd, gui))
 		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 		if err := cmd.Start(); err != nil {
 			fail(fmt.Errorf("starting the update: %w", err))
@@ -130,12 +157,26 @@ func main() {
 	}
 }
 
+// relaunch is the command that starts the installed update (argv, from
+// Hub.Relaunch) as this hub was started: from a terminal or by the OS (gui),
+// and with cwd for new tabs, since `open` starts the app in /.
+func relaunch(argv []string, cwd string, gui bool) *exec.Cmd {
+	argv = append(argv[:len(argv):len(argv)], "-cwd", cwd)
+	told := "0"
+	if gui {
+		told = "1"
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = append(os.Environ(), startedByOSEnv+"="+told)
+	return cmd
+}
+
 // fail says why the hub can't go on, and exits. Started from Finder or
 // Explorer it also says so in a dialog (alert): its log is a file nobody
 // opens, and the app would just not start.
 func fail(err error) {
 	log.Print("claude-mux: ", err)
-	if startedByOS(os.Getenv("TERM"), os.Getppid()) {
+	if gui {
 		alert(err.Error())
 	}
 	os.Exit(1)
@@ -158,20 +199,77 @@ func pageURL(url, key string) string {
 	return url + "/#key=" + key
 }
 
-// answers says whether a hub is serving url, and takes key.
-func answers(url, key string) bool {
+// running says whether a hub is serving url and takes key (ok), and
+// whether it has a window of its own to serve its page's desktop requests
+// (/hub/info).
+func running(url, key string) (hasDesktop, ok bool) {
 	client := &http.Client{Timeout: 2 * time.Second}
 	req, err := http.NewRequest(http.MethodGet, url+"/hub/info", nil)
 	if err != nil {
-		return false
+		return false, false
 	}
 	req.Header.Set(hub.KeyHeader, key)
 	res, err := client.Do(req)
 	if err != nil {
-		return false
+		return false, false
 	}
-	_ = res.Body.Close()
-	return res.StatusCode == http.StatusOK
+	defer func() { _ = res.Body.Close() }()
+	var info struct {
+		Desktop bool `json:"desktop"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&info) // a hub older than desktop has none to offer
+	return info.Desktop, res.StatusCode == http.StatusOK
+}
+
+// inWindow says whether a second start shows the running hub's page in a
+// window of its own. Links, notifications, New window and the paths of
+// dropped files are the running hub's to serve (hub.Desktop): a window on a
+// hub started with -headless would show the page with none of them, so the
+// page opens in the browser, which has its own. So does it when this build
+// has no window.
+func inWindow(headless, canWindow, hubHasDesktop bool) bool {
+	return !headless && canWindow && hubHasDesktop
+}
+
+// pageFileFor is how long the file that opens a page in the browser
+// (openInBrowser) stays: the browser reads it as it starts.
+var pageFileFor = 15 * time.Second
+
+// openInBrowser opens a hub's page, its address with the key, in the
+// default browser. The address never goes in a command line, which any user
+// of the machine can read (on Linux, /proc/<pid>/cmdline) while the opener
+// or a browser it starts runs: open gets the path of a file in dir, which
+// only this user can read, whose script goes on to the address. The file
+// is removed after pageFileFor, when gone is closed, or by the next start
+// (removePageFiles).
+func openInBrowser(dir, url string, open func(string) error) (gone <-chan struct{}, err error) {
+	f, err := os.CreateTemp(dir, "open-*.html") // 0600
+	if err != nil {
+		return nil, err
+	}
+	addr, _ := json.Marshal(url) // a string: can't fail; escapes <, > and &
+	_, err = fmt.Fprintf(f, `<!doctype html><meta charset="utf-8"><title>claude-mux</title><script>location.replace(%s)</script>`, addr)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = open(f.Name())
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return nil, fmt.Errorf("opening the page in the browser: %w", err)
+	}
+	done := make(chan struct{})
+	time.AfterFunc(pageFileFor, func() { _ = os.Remove(f.Name()); close(done) })
+	return done, nil
+}
+
+// removePageFiles removes the files openInBrowser left in dir.
+func removePageFiles(dir string) {
+	files, _ := filepath.Glob(filepath.Join(dir, "open-*.html"))
+	for _, f := range files {
+		_ = os.Remove(f)
+	}
 }
 
 // logToFile sends the hub's output, and its backends', to a file: a program
@@ -217,7 +315,11 @@ func loginShellEnv() {
 // startedByOS tells whether the hub was started from Finder, Explorer or the
 // Dock rather than run in a terminal. Without a terminal there is no TERM;
 // but `open claude-mux.app` in a terminal passes the terminal's environment,
-// TERM included, to the app, which launchd (pid 1) still starts.
-func startedByOS(term string, ppid int) bool {
+// TERM included, to the app, which launchd (pid 1) still starts. An
+// update's relaunch is told by the hub it replaces (told, startedByOSEnv).
+func startedByOS(term string, ppid int, told string) bool {
+	if told == "0" || told == "1" {
+		return told == "1"
+	}
 	return term == "" || ppid == 1
 }

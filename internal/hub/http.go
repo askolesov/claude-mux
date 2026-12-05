@@ -111,9 +111,13 @@ func (hh handler) state(c *gin.Context) {
 	})
 }
 
-// info says a hub runs here, and its version: a second start asks it
-// before showing this hub's page instead of starting its own.
-func (hh handler) info(c *gin.Context) { respond(c, gin.H{"version": hh.hub.version}, nil) }
+// info says a hub runs here, its version, and whether it has a window of
+// its own to do what the page's desktop requests ask: a second start asks
+// it before showing this hub's page, in a window or the browser, instead of
+// starting its own.
+func (hh handler) info(c *gin.Context) {
+	respond(c, gin.H{"version": hh.hub.version, "desktop": hh.desktop != nil}, nil)
+}
 
 func (hh handler) openLog(c *gin.Context) { respond(c, nil, openLog(hh.hub.stateDir)) }
 
