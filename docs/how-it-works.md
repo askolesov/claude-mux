@@ -471,7 +471,10 @@ drops:
 3. it waits until all have exited and only then lets go of its lock. A
    new claude resuming a conversation whose old process still runs would
    fork the transcript. Nothing starts meanwhile: not a tab restarting,
-   not a new tab.
+   not a new tab. A tab has exited when its process has, even if
+   something it left running (`server & disown`, `setsid`) still holds
+   its terminal; a process that outlives even the kill is left behind
+   after 6 s more, so that the backend still exits.
 4. it exits. The tabs stay in `backend.json`.
 
 The next backend starts every tab again, with `--resume`. Restart in Tab
