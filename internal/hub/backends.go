@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -30,8 +31,8 @@ type Backends struct {
 }
 
 // Build is the build for a platform ("linux-arm64") and its version. step
-// says what it is doing, for the page.
-func (b Backends) Build(platform string, step func(string)) (path, ver string, err error) {
+// says what it is doing, for the page; a download stops when ctx ends.
+func (b Backends) Build(ctx context.Context, platform string, step func(string)) (path, ver string, err error) {
 	name := "claude-mux-backend-" + platform
 	if strings.HasPrefix(platform, "windows") {
 		name += ".exe"
@@ -51,7 +52,7 @@ func (b Backends) Build(platform string, step func(string)) (path, ver string, e
 	if _, err := os.Stat(path); err == nil {
 		return path, b.Version, nil
 	}
-	if err := download(b.Version, name, path, func(done, total int64) {
+	if err := download(ctx, b.Version, name, path, func(done, total int64) {
 		step(fmt.Sprintf("downloading the backend %s", progress(done, total)))
 	}); err != nil {
 		return "", "", fmt.Errorf("downloading the %s backend: %w", platform, err)
@@ -62,11 +63,16 @@ func (b Backends) Build(platform string, step func(string)) (path, ver string, e
 
 // download fetches a release file and checks it against the release's
 // checksums.txt before putting it at dst, telling onProgress as it goes.
-func download(ver, name, dst string, onProgress func(done, total int64)) error {
+// It stops when ctx ends.
+func download(ctx context.Context, ver, name, dst string, onProgress func(done, total int64)) error {
 	client := &http.Client{Timeout: 5 * time.Minute}
 	var total int64
 	get := func(file string) (io.ReadCloser, error) {
-		resp, err := client.Get(releases + ver + "/" + file)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, releases+ver+"/"+file, nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err
 		}

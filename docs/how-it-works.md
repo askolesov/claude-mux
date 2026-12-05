@@ -121,7 +121,7 @@ The hub's own API is `/hub/...`:
 | Route | Does |
 |---|---|
 | `GET /hub/ws` | WebSocket: version, platform, the kinds of environment this machine can add, the state directory, environments with each backend's state, update state, settings, whether the page is in the app's window (`desktop`), on every change |
-| `GET /hub/info` | the version: a second start asks it whether a hub runs here |
+| `GET /hub/info` | the version, and whether it has a window (`desktop`): a second start asks it whether a hub runs here |
 | `POST /hub/desktop/notify`, `/open`, `/paths`, `/badge`, `/window` | what the app's window does for its page (see The window); 404 in the browser |
 | `GET /hub/targets/:kind` | what can be added: hosts from `~/.ssh/config`, running containers, WSL distros |
 | `POST /hub/environments`, `PUT /hub/environments/:id`, `DELETE /hub/environments/:id` | add, rename (not local), remove |
@@ -448,7 +448,8 @@ sequenceDiagram
   (`POST /hub/browse`, with the hub's key) as an entry address,
   `/__claude-mux/enter?key=…&to=…`, with a one-time key that holds for 2
   minutes; the proxy trades it for the cookie and redirects to the page.
-  The proxy sends a site only its own cookies, so no site gets the key.
+  No proxied site gets the key, as a proxy sends a site only its own
+  cookies, and no backend does, as the hub sends a backend no cookies.
   A container or another program reaching the port gets 403, and so
   can't reach the environment's localhost through it.
 - A page in a frame may follow a link or a redirect to any address
@@ -617,13 +618,16 @@ program (`hub.Desktop`).
 - **Started from Finder or Explorer** (no `TERM`), the hub logs to
   `~/.claude-mux/hub.log`. It takes the login shell's environment (`$SHELL
   -ilc env`), so local tabs see the PATH a terminal would, and it defaults
-  new tabs to the home directory.
+  new tabs to the home directory. An update's relaunch looks started by
+  the OS either way, so the hub it replaces tells it
+  (`CLAUDE_MUX_STARTED_BY_OS`), and passes its directory for new tabs.
 - **A second start** with the same state directory finds `hub.lock` held,
   reads the running hub's address and key from it, and opens a window onto
   that hub; with `-headless -open`, the page in the browser. With only
   `-headless` it says it's already running and exits. The window's page
   then asks the running hub for what the window does (notifications, the
-  Dock, New window), which a headless hub can't do.
+  Dock, New window), which a headless hub can't do: on one, the second
+  start opens the page in the browser instead, and says so.
 - **A hub that can't start** (its port taken by something that isn't this
   state directory's hub, a state file it refuses) says why and exits;
   started from Finder or Explorer, in a dialog (`alert.go`).
@@ -788,8 +792,15 @@ Anything that reaches a backend can start processes as you, so:
   other users' and a Docker Desktop container's (`host.docker.internal`,
   with `Host: 127.0.0.1`) among them. Only the windows the hub opens get
   the key, in the page's address, and `hub.lock` (0600) keeps it for a
-  second start and scripts. The hub takes it out of the request before
-  forwarding to a backend and logs it nowhere.
+  second start and scripts. The address never goes in a command line,
+  which other users can read (`/proc/<pid>/cmdline` on Linux): the
+  browser is opened on a file in the state directory, readable by you
+  only, that goes on to the address, and is removed after 15 seconds. The hub takes it out of the request before
+  forwarding to a backend and logs it nowhere. It doesn't forward the
+  browser's cookies or an `Authorization` either: the browser sends the
+  hub every cookie of 127.0.0.1, the page proxies' keys and the proxied
+  sites' logins among them, and a backend in a container or on another
+  host could replay them.
 - the WebSockets (terminals and `/hub/ws`) keep gorilla's default origin
   check
 - the page has a Content Security Policy (see The page)
@@ -889,6 +900,13 @@ may write to the repository.
   but a malicious page's script can still read another proxied site's
   cookies that aren't HttpOnly, through the browser's own cookie
   accessors or `cookieStore`.
+- Cookies ignore ports, so the browser also sends a proxy's key cookie,
+  and the proxied sites' HttpOnly logins, to any other server on
+  127.0.0.1 that a page requests: a container's published port, for one.
+  Whoever runs it can then use that proxy, and reach that environment's
+  localhost through it. A host of its own per proxy would end this, but
+  a web view blocks such third-party cookies, and the sites' logins would
+  break.
 - On native Windows a terminal tab can't tell what runs in it (see
   Terminal tabs).
 - Claude Code picks its own colours (`/theme`). With a light terminal
