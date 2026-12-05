@@ -1,6 +1,8 @@
 package backend
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -64,5 +66,33 @@ func TestFollowNameKeepsAnotherTabsPendingName(t *testing.T) {
 	m.followName(4242, "builder")
 	if s.pendingName != "builder" {
 		t.Errorf("pending name %q, want builder", s.pendingName)
+	}
+}
+
+// Claude keeps its transcripts under $CLAUDE_CONFIG_DIR when that is set.
+func TestHasConversationFollowsClaudeConfigDir(t *testing.T) {
+	home, config := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	write := func(dir, sid string) {
+		t.Helper()
+		project := filepath.Join(dir, "projects", "-work")
+		if err := os.MkdirAll(project, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(project, sid+".jsonl"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(home, ".claude"), "in-home")
+	write(config, "in-config")
+
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	if !hasConversation("in-home") || hasConversation("in-config") {
+		t.Error("without CLAUDE_CONFIG_DIR: want ~/.claude's transcripts only")
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	if !hasConversation("in-config") || hasConversation("in-home") {
+		t.Error("with CLAUDE_CONFIG_DIR: want its transcripts only")
 	}
 }

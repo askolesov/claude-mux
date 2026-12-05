@@ -300,13 +300,22 @@ func (m *Manager) command(s *Session) (string, []string, error) {
 }
 
 // hasConversation reports whether claude has a transcript for the session:
-// a tab where nothing was said yet has nothing to resume.
+// a tab where nothing was said yet has nothing to resume. Claude keeps its
+// transcripts under $CLAUDE_CONFIG_DIR when that is set, ~/.claude otherwise;
+// the claude a tab runs has the backend's environment.
 func hasConversation(sessionID string) bool {
-	home, err := os.UserHomeDir()
-	if sessionID == "" || err != nil || strings.ContainsAny(sessionID, `/\`) {
+	if sessionID == "" || strings.ContainsAny(sessionID, `/\`) {
 		return false
 	}
-	matches, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", sessionID+".jsonl"))
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return false
+		}
+		dir = filepath.Join(home, ".claude")
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, "projects", "*", sessionID+".jsonl"))
 	return len(matches) > 0
 }
 
