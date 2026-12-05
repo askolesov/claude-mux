@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The page runs only its own scripts and talks only to the hub; browser
+     tabs are frames on the hub's page proxies (127.0.0.1, any port). Styles
+     may be inline: the page and xterm.js set style attributes and sheets. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; frame-src http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'">
 <title>claude-mux</title>
 <link rel="icon" id="favicon" type="image/svg+xml" href="">
 <link rel="stylesheet" href="vendor/xterm.css">

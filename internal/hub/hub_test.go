@@ -3,6 +3,7 @@ package hub
 import (
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -77,6 +78,39 @@ func TestPageFiles(t *testing.T) {
 		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
 			t.Errorf("%s: %d, %d bytes", path, rec.Code, rec.Body.Len())
 		}
+	}
+}
+
+// TestPagePolicy checks that the page carries its Content Security Policy,
+// and has nothing the policy would block: no inline script or handler.
+func TestPagePolicy(t *testing.T) {
+	h, err := New(t.TempDir(), Backends{}, Connectors{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7777/", nil))
+	page := rec.Body.String()
+	csp := regexp.MustCompile(`<meta http-equiv="Content-Security-Policy" content="([^"]*)">`).FindStringSubmatch(page)
+	if csp == nil {
+		t.Fatal("no Content-Security-Policy")
+	}
+	for _, want := range []string{"default-src 'self'", "script-src 'self';", "frame-src http://127.0.0.1:*"} {
+		if !strings.Contains(csp[1], want) {
+			t.Errorf("the policy lacks %q: %s", want, csp[1])
+		}
+	}
+	scripts := regexp.MustCompile(`<script(?:\s[^>]*)?>`).FindAllString(page, -1)
+	if len(scripts) == 0 {
+		t.Error("no scripts found")
+	}
+	for _, tag := range scripts {
+		if !strings.Contains(tag, " src=") {
+			t.Errorf("an inline script: %s", tag)
+		}
+	}
+	if on := regexp.MustCompile(`<[^>]*\son[a-z]+=`).FindString(page); on != "" {
+		t.Errorf("an inline handler: %s", on)
 	}
 }
 
