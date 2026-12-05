@@ -85,10 +85,12 @@ func (h *Hub) newEnv(cfg EnvConfig) *Env {
 	return newEnv(cfg, prepare, func() backend.StartupMessage { return h.st.get().Settings.StartupMessage }, h.changes.Notify)
 }
 
-// Start serves the page on addr and starts the environments' backends. The
-// returned stop closes the backends, which hang up their tabs and resume them
-// on the next start, then the server.
-func (h *Hub) Start(addr string) (stop func(), err error) {
+// Start serves the page on addr and starts the environments' backends. Every
+// request but the page's own files must carry key, the secret of this start
+// (Handler), and the window does what d offers for its page (nil in the
+// browser). The returned stop closes the backends, which hang up their tabs
+// and resume them on the next start, then the server.
+func (h *Hub) Start(addr, key string, d *Desktop) (stop func(), err error) {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
@@ -107,7 +109,7 @@ func (h *Hub) Start(addr string) (stop func(), err error) {
 	go h.updates.loop()
 	done := make(chan struct{})
 	go h.closeUnusedPages(done)
-	srv := &http.Server{Handler: h.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: h.Handler(key, d), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 			fmt.Fprintln(os.Stderr, "claude-mux:", err)

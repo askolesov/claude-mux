@@ -16,6 +16,7 @@ let update = null;               // what the hub knows about updates
 let hubSettings = null;          // {checkUpdates, everyDays, channel, startupMessage, page}
 let hubVersion = "", hubPlatform = "", hubStateDir = "";
 let hubKinds = [];               // the kinds of environment this machine can add
+let hubDesktop = false;          // the page is in claude-mux's own window: the hub notifies, opens links and windows, badges the Dock (/hub/desktop)
 let tabs = [];                   // every environment's tabs in sidebar order: {...session, env, key}
 let selected = null;             // the selected tab's key
 // The selection is per window: this window's own, or else the last one made
@@ -201,17 +202,40 @@ if (winChan) {
 }
 
 // ---------- api ----------
+// The hub's key: every request to the hub but the page's own files needs it
+// (keyed in http.go). The window, or the browser, opens the page with it in
+// the address (#key=…); the page takes it out of the address bar and keeps
+// it for this window, reloads included.
+const hubKey = (() => {
+  const m = /^#key=([A-Za-z0-9]+)$/.exec(location.hash);
+  if (m) {
+    try { sessionStorage.setItem("mux.key", m[1]); } catch { /* storage blocked: this load only */ }
+    history.replaceState(null, "", location.pathname + location.search);
+    return m[1];
+  }
+  try { return sessionStorage.getItem("mux.key") || ""; } catch { return ""; }
+})();
+// hubWS is a WebSocket to the hub, with the key in its query: a WebSocket
+// can't have headers of its own.
+const hubWS = (path) => new WebSocket(`ws://${location.host}${path}?key=${encodeURIComponent(hubKey)}`);
+// noKey says the page can't reach the hub: opened without its key (a
+// bookmark), or with one from an earlier start of claude-mux.
+let noKeyShown = false;
+function noKey() {
+  if (noKeyShown) return;
+  noKeyShown = true;
+  say("This page has no key to claude-mux, or one from an earlier start. Open claude-mux again (its app, or claude-mux -headless -open): it opens the page with its key.");
+}
 async function request(method, url, body) {
-  const res = await fetch(url, {
-    method,
-    headers: body ? { "Content-Type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const headers = { "X-Claude-Mux-Key": hubKey };
+  if (body) headers["Content-Type"] = "application/json";
+  const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
   let data = null;
   try { data = res.status === 204 ? null : await res.json(); } catch { /* not JSON: the status says it */ }
   if (!res.ok) {
     const err = new Error(data?.error || res.statusText);
     err.data = data;
+    err.status = res.status;
     throw err;
   }
   return data;
@@ -222,7 +246,9 @@ const api = (env, method, path, body) => request(method, `/env/${encodeURICompon
 // streamLines POSTs to url and hands each JSON line of the answer to onMsg
 // as it comes.
 async function streamLines(url, onMsg, body) {
-  const res = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { method: "POST" });
+  const headers = { "X-Claude-Mux-Key": hubKey };
+  if (body) headers["Content-Type"] = "application/json";
+  const res = await fetch(url, { method: "POST", headers, body: body ? JSON.stringify(body) : undefined });
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || res.statusText);
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = "";
@@ -423,7 +449,7 @@ function render() {
   document.title = waitingCount ? `(${waitingCount}) ${name}` : name;
   favicon(needs ? "#F5B14C" : waitingCount ? "#4FD18B" : null);
   const badge = waitingCount ? String(waitingCount) : "";
-  if (window.cmuxBadge && badge !== lastBadge) { lastBadge = badge; window.cmuxBadge(badge); }
+  if (hubDesktop && badge !== lastBadge) { lastBadge = badge; request("POST", "/hub/desktop/badge", { label: badge }).catch(() => {}); }
   renderList();
   renderHead();
   renderUpdate();
@@ -694,13 +720,13 @@ function openLink(uri) {
   let u = null;
   try { u = new URL(uri); } catch { /* not a link at all */ }
   if (!u || (u.protocol !== "http:" && u.protocol !== "https:") || !u.host) { say(`Not a web link: ${uri}`); return; }
-  if (window.cmuxOpen) window.cmuxOpen(uri).catch((err) => say(err.message));
+  if (hubDesktop) request("POST", "/hub/desktop/open", { url: uri }).catch((err) => say(err.message));
   else window.open(uri, "_blank", "noopener");
 }
 
 // attachFiles types the paths of files dropped or pasted (from "drag" or
 // "clipboard") into a tab's terminal. A local tab in claude-mux's own window
-// gets the files where they are, from the hub (cmuxPaths); otherwise, and
+// gets the files where they are, from the hub (/hub/desktop/paths); otherwise, and
 // for an image that is only on the clipboard, they are copied to the tab's
 // environment first.
 async function attachFiles(key, files, from) {
@@ -709,7 +735,7 @@ async function attachFiles(key, files, from) {
   const windows = env(t.env)?.platform?.startsWith("windows");
   const quote = (p) => (windows ? `"${p}"` : p.replace(/[^\w/.,:@%+=~-]/g, "\\$&"));
   try {
-    let paths = env(t.env)?.kind === "local" && window.cmuxPaths ? await window.cmuxPaths(from) : [];
+    let paths = env(t.env)?.kind === "local" && hubDesktop ? (await request("POST", "/hub/desktop/paths", { from })).paths : [];
     // The hub's list must be these very files, else copy.
     const names = files.map((f) => f.name).sort().join("\n");
     if (paths.map(base).sort().join("\n") !== names) paths = [];
@@ -756,7 +782,7 @@ function send(t, msg) {
 
 function connect(t) {
   const { env: envId, id } = tab(t.key);
-  const ws = new WebSocket(`ws://${location.host}/env/${encodeURIComponent(envId)}/api/sessions/${encodeURIComponent(id)}/term`);
+  const ws = hubWS(`/env/${encodeURIComponent(envId)}/api/sessions/${encodeURIComponent(id)}/term`);
   ws.binaryType = "arraybuffer";
   t.ws = ws;
   ws.onopen = () => {
@@ -865,13 +891,17 @@ async function goTo(t, raw) {
   }
 }
 // openExternal opens a browser tab's page in the default browser: its real
-// address for this machine, else the proxy's, which reaches the
-// environment while claude-mux runs.
-function openExternal(t) {
-  const v = views.get(t.key);
+// address for this machine, else an entry address on the proxy, which lets
+// that browser in too and reaches the environment while claude-mux runs.
+async function openExternal(t) {
   const href = pageAddress(t);
-  const out = env(t.env)?.kind === "local" || !v?.local ? href : href.replace(v.real, v.local);
-  openLink(out);
+  if (env(t.env)?.kind === "local") { openLink(href); return; }
+  try {
+    const { url } = await request("POST", "/hub/browse", { env: t.env, url: href });
+    openLink(url);
+  } catch (err) {
+    say(err.message);
+  }
 }
 // The keys a browser tab's page may press for the window: the ones the page
 // script hands on (page-agent.js), less ⌘W. The script runs inside the page,
@@ -971,7 +1001,7 @@ function step(dir) {
 // ---------- notifications ----------
 function notify(title, body, onClick) {
   // In claude-mux's own window the hub posts the notification.
-  if (window.cmuxNotify) { window.cmuxNotify(title, body); return; }
+  if (hubDesktop) { request("POST", "/hub/desktop/notify", { title, body }).catch(() => {}); return; }
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
   const n = new Notification(title, { body });
   n.onclick = () => { window.focus(); onClick?.(); n.close(); };
@@ -1027,9 +1057,13 @@ function refresh() {
 // WebSocket doesn't reconnect by itself, so this does, with a growing pause.
 let hubRetry = 0;
 function streamHub() {
-  const ws = new WebSocket(`ws://${location.host}/hub/ws`);
-  ws.onopen = () => { hubRetry = 0; };
+  if (!hubKey) { noKey(); return; }
+  const ws = hubWS("/hub/ws");
+  let opened = false;
+  ws.onopen = () => { opened = true; hubRetry = 0; };
   ws.onclose = () => {
+    // A WebSocket doesn't tell why it was refused: ask whether the key still holds.
+    if (!opened) request("GET", "/hub/info").catch((err) => { if (err.status === 403) noKey(); });
     hubRetry = Math.min(hubRetry + 1, 6);
     setTimeout(streamHub, 500 * hubRetry);
   };
@@ -1040,6 +1074,7 @@ function streamHub() {
     hubVersion = hub.version;
     hubPlatform = hub.platform;
     hubKinds = hub.kinds || [];
+    hubDesktop = !!hub.desktop;
     hubStateDir = hub.stateDir || "";
     envs = hub.envs || [];
     update = hub.update;
@@ -1606,7 +1641,7 @@ function renderSettings() {
   }
   const s = hubSettings || {};
   const startup = s.startupMessage || { enabled: false, message: "" };
-  const notifyAsk = !window.cmuxNotify && typeof Notification !== "undefined" && Notification.permission === "default";
+  const notifyAsk = !hubDesktop && typeof Notification !== "undefined" && Notification.permission === "default";
   $("sBody").innerHTML = `
     <div class="ssec">Appearance</div>
     ${sRow("Theme", segOf("theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]]))}
@@ -2281,8 +2316,8 @@ async function act(what, target) {
 // newWindow opens another window on this hub, for another tab on another
 // screen: a window of the app's own, or a browser window.
 function newWindow() {
-  if (window.cmuxNewWindow) window.cmuxNewWindow();
-  else window.open(location.href, "_blank");
+  if (hubDesktop) request("POST", "/hub/desktop/window").catch((err) => say(err.message));
+  else window.open(`${location.origin}/#key=${hubKey}`, "_blank");
 }
 
 // sure and say stand in for confirm and alert, which the app's own window
