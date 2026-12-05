@@ -75,7 +75,7 @@ Download the hub for your machine from the
 | System | File | Notes |
 |---|---|---|
 | Mac (Apple silicon and Intel) | `claude-mux-mac.zip` | Unzip `claude-mux.app` into Applications. It isn't signed: the first time, right-click → Open, or System Settings › Privacy & Security › Open Anyway. |
-| Windows | `claude-mux-windows-amd64.exe` | Unsigned too: SmartScreen wants More info → Run anyway. Needs WebView2, which Windows 11 has. Claude Code on Windows needs Git for Windows. |
+| Windows | `claude-mux-windows-amd64.exe`, `-arm64.exe` | Unsigned too: SmartScreen wants More info → Run anyway. The amd64 one needs WebView2, which Windows 11 has; the arm64 one has no window of its own and opens the page in your browser. Claude Code on Windows needs Git for Windows. |
 | Linux | `claude-mux-linux-amd64`, `-arm64` | Needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`). |
 
 You need [Claude Code](https://docs.claude.com/en/docs/claude-code) in
@@ -109,7 +109,10 @@ back.
   quiet. The terminal runs your `$SHELL` untouched; it only carries the
   tab's hooks file as `$CLAUDE_MUX_HOOKS`, so `claude --settings
   "$CLAUDE_MUX_HOOKS"` (or an alias of yours) gives the tab claude's real
-  states, its name and its notifications.
+  states, its name and its notifications. On native Windows a terminal
+  can't tell what runs in it: it doesn't show working, a claude typed
+  there shows only with its hooks (`$env:CLAUDE_MUX_HOOKS` in
+  PowerShell), and a new shell doesn't follow the old one's folder.
 - **The glyph**: its shape is what runs (Claude a circle, a terminal and a
   browser tab their icons), its colour how it is:
   - blue: working (a terminal: a command is running; a page: loading)
@@ -172,7 +175,7 @@ back.
   as they are; going back pauses automatic updates. The two versions
   before the current one are kept, so going back to them needs no
   download. The first window after an update shows what's new in it,
-  once.
+  once; What's new in Settings › Updates shows it again.
 - **Environments**: **Connect environment**, under the last one, adds one.
   You can add:
   - an SSH host (it must accept your key without a password prompt)
@@ -190,7 +193,7 @@ back.
   | ⌘T | a new tab of the kind you made last |
   | ⌘K | jump to a tab, or an action |
   | ⌘I | Tab settings |
-  | ⌘W | close the tab (asks first: always, only while it works, or never, per Settings; *Don't ask again* sets Never) |
+  | ⌘W | close the tab (asks first: always, only while it works, or never, per Settings; *Don't ask again* sets Never); in a browser tab's page it does nothing, so click the sidebar first |
   | ⌘1–8, ⌘9 | go to tab 1–8, the last tab |
   | ⌃Tab / ⌃⇧Tab | next / previous tab |
   | ⌘⇧↑ / ⌘⇧↓ | move a row up / down in its group |
@@ -215,11 +218,11 @@ Everything claude-mux keeps is in `~/.claude-mux/`, in each environment:
 
 ## Building from source
 
-Go 1.27 or newer. The hub's window needs cgo and the system web view.
+Go 1.27.4 or newer. The hub's window needs cgo and the system web view.
 
 ```sh
 scripts/restart.sh        # build the hub and every backend, restart a dev hub on :7777
-scripts/check.sh          # every check CI runs: gofmt, vet, golangci-lint, ESLint, tests, -race
+scripts/check.sh          # every check CI runs: gofmt, vet, golangci-lint, ESLint, tests, -race, govulncheck
 scripts/macapp.sh v0.0.0 out   # build claude-mux.app
 ```
 
@@ -228,4 +231,4 @@ for ESLint (`npm install` once).
 
 A development build installs the backends you built (`-backend-dir`)
 instead of downloading them, and doesn't update itself. Releases are made by
-pushing a `v*` tag; CI builds everything and publishes it.
+pushing a `v*` tag; CI runs every check, builds everything and publishes it.
