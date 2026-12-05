@@ -122,6 +122,19 @@
   <div class="dfoot"><button type="button" class="link quietlink" id="nBack" hidden></button><span class="gap"></span><button type="button" class="btn" id="nAll">All changes</button><button type="button" class="btn primary" id="nOk">Got it</button></div>
 </dialog>
 
+<!-- Closing a tab: asked per Settings › General › Ask before closing a tab. -->
+<dialog id="closeDlg" class="small">
+  <form method="dialog" id="closeForm">
+    <div class="dbody close-body">
+      <h3 id="cTitle"></h3>
+      <div class="ctext" id="cText"></div>
+      <label class="cnever"><input type="checkbox" id="cNever">Don't ask again</label>
+      <div class="chint" id="cHint" hidden>You can turn it back on in Settings › General.</div>
+    </div>
+    <div class="dfoot"><span class="gap"></span><button type="button" class="btn" id="cCancel">Cancel</button><button class="btn danger-solid" id="cOk">Close tab</button></div>
+  </form>
+</dialog>
+
 <dialog id="msgDlg">
   <form method="dialog" id="msgForm">
     <div class="dhead"><h3 id="mTitle"></h3></div>

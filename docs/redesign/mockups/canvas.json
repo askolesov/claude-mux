@@ -215,7 +215,7 @@
       "is_interactive": true
     },
     "SettingsUpdates.dc.html": {
-      "x": 1520,
+      "x": 3040,
       "y": 3780,
       "w": 1440,
       "h": 900,
@@ -224,7 +224,7 @@
       "is_interactive": true
     },
     "WhatsNew.dc.html": {
-      "x": 9120,
+      "x": 10640,
       "y": 3780,
       "w": 1440,
       "h": 900,
@@ -237,7 +237,7 @@
       "h": 900,
       "expand": "fill",
       "is_interactive": true,
-      "x": 3040,
+      "x": 4560,
       "y": 3780,
       "title": "Settings · Updates: Release candidate channel"
     },
@@ -246,7 +246,7 @@
       "h": 900,
       "expand": "fill",
       "is_interactive": true,
-      "x": 4560,
+      "x": 6080,
       "y": 3780,
       "title": "Settings · Updates: going back to an older version"
     },
@@ -255,7 +255,7 @@
       "h": 900,
       "expand": "fill",
       "is_interactive": true,
-      "x": 6080,
+      "x": 7600,
       "y": 3780,
       "title": "Settings · Updates: up to date"
     },
@@ -264,9 +264,36 @@
       "h": 900,
       "expand": "fill",
       "is_interactive": true,
-      "x": 7600,
+      "x": 9120,
       "y": 3780,
       "title": "Settings · Updates: on an RC, a newer stable is out"
+    },
+    "CloseTab.dc.html": {
+      "x": 9120,
+      "y": 2520,
+      "w": 1440,
+      "h": 900,
+      "title": "Close a tab: confirmation",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "CloseTabChecked.dc.html": {
+      "x": 10640,
+      "y": 2520,
+      "w": 1440,
+      "h": 900,
+      "title": "Close a tab: “Don’t ask again” ticked",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "SettingsCloseNever.dc.html": {
+      "w": 1440,
+      "h": 900,
+      "y": 3780,
+      "title": "Settings · General: closing set to Never",
+      "expand": "fill",
+      "is_interactive": true,
+      "x": 1520
     }
   },
   "createdOnFiles": {
@@ -297,14 +324,14 @@
       "text": "Managing a tab",
       "x": 0,
       "y": 2260,
-      "maxW": 9040
+      "maxW": 12080
     },
     "rowSettings": {
       "kind": "title1",
       "text": "Settings and updates",
       "x": 0,
       "y": 3520,
-      "maxW": 10560
+      "maxW": 12080
     },
     "rowEnvs": {
       "kind": "title1",
@@ -340,7 +367,10 @@
     "TabSettings.dc.html",
     "TabSettingsTerminal.dc.html",
     "TabSettingsBrowser.dc.html",
+    "CloseTab.dc.html",
+    "CloseTabChecked.dc.html",
     "Settings.dc.html",
+    "SettingsCloseNever.dc.html",
     "SettingsUpdates.dc.html",
     "SettingsChannelRc.dc.html",
     "SettingsGoBack.dc.html",

@@ -301,6 +301,19 @@ dialog textarea { height: auto; padding: 8px 10px; resize: vertical; line-height
 .notice svg { color: var(--needs); margin-top: 1px; }
 .dfoot { display: flex; align-items: center; gap: 8px; padding: 16px 20px; border-top: 1px solid var(--line); margin-top: 12px; }
 .dfoot .gap { flex: 1; font-size: 12px; color: var(--muted); }
+/* Closing a tab: a small question with Don't ask again. */
+dialog.small { width: min(400px, calc(100vw - 32px)); }
+.close-body { padding: 20px 20px 4px; gap: 8px; }
+.close-body h3 { font-size: 15px; }
+.close-body .ctext { font-size: 13px; color: var(--text2); line-height: 1.5; }
+.close-body .cnever { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 8px; cursor: pointer; }
+.close-body .cnever input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+.close-body .chint { font-size: 12px; color: var(--muted); padding-left: 23px; margin-top: -4px; }
+#closeDlg .dfoot { margin-top: 12px; }
+.btn.danger-solid { background: var(--danger); border-color: var(--danger); color: var(--on-accent); font-weight: 600; }
+/* Ask before closing set to Never by Don't ask again: easy to find and undo. */
+.srow.marked { background: var(--sel); border-radius: 6px; margin: 2px -8px; padding: 4px 8px; width: calc(100% + 16px); }
+.srow .hint2 { display: block; font-size: 12px; color: var(--muted); }
 #tabDlg.new .dfoot { margin-top: 4px; }
 .err { color: var(--danger); font-size: 12px; margin: 8px 20px 0; word-break: break-word; }
 .err:empty { display: none; }

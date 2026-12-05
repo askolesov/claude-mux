@@ -190,7 +190,7 @@ back.
   | ⌘T | a new tab of the kind you made last |
   | ⌘K | jump to a tab, or an action |
   | ⌘I | Tab settings |
-  | ⌘W | close the tab (asks first, unless Settings say not to) |
+  | ⌘W | close the tab (asks first: always, only while it works, or never, per Settings; *Don't ask again* sets Never) |
   | ⌘1–8, ⌘9 | go to tab 1–8, the last tab |
   | ⌃Tab / ⌃⇧Tab | next / previous tab |
   | ⌘⇧↑ / ⌘⇧↓ | move a row up / down in its group |

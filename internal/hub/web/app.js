@@ -51,7 +51,9 @@ const KIND_TEXT = { local: "This machine", ssh: "SSH host", docker: "Docker cont
 // Kept by the hub in hub.json (settings.page), so the app's window and a
 // browser see the same; a copy in this browser paints the first frame.
 const PAGE_DEFAULTS = {
-  confirmClose: true,
+  // Whether closing a tab asks first: always, working (only while the tab
+  // is busy) or never; closeNeverByAsk says Never came from Don't ask again.
+  closeAsk: "always", closeNeverByAsk: false,
   theme: "auto", termTheme: "auto", termSize: 13, termScrollbar: false, tabRows: "one",
   notifyNeeds: true, notifyReady: true, notifyAway: true,
   // What New tab starts from: the options of the last Claude tab started.
@@ -101,6 +103,12 @@ const PAGE_STEPS = [
   (p) => {
     if (p.lastTab) p.lastTabs = { ...PAGE_DEFAULTS.lastTabs, claude: p.lastTab };
     delete p.lastTab;
+  },
+  // 4 → 5 (v0.8): Ask before closing a tab is Always / Only while working /
+  // Never; off used to mean asking only while the tab worked.
+  (p) => {
+    if (p.confirmClose === false) p.closeAsk = "working";
+    delete p.confirmClose;
   },
 ];
 function upgradePage(saved) {
@@ -1594,7 +1602,7 @@ function renderSettings() {
     ${sRow("Terminal font size", `<div class="stepper"><button type="button" data-font="-1" aria-label="Smaller">−</button><span>${page.termSize}</span><button type="button" data-font="1" aria-label="Larger">+</button></div>`)}
     ${sRow("Tab rows", segOf("tabRows", [["two", "Detailed"], ["one", "Compact"]]))}
     <div class="ssec">Tabs</div>
-    ${pageSw("confirmClose", "Ask before closing a tab")}
+    ${closeRow()}
     ${swRow("Startup message for every Claude tab", startup.enabled, `id="sStartup"`)}
     <textarea id="sStartupText" class="stext" rows="2" aria-label="Startup message for every Claude tab"
       placeholder="Sent first, before a tab's own, whenever claude starts again in any tab" ${startup.enabled ? "" : "hidden"}>${esc(startup.message || "")}</textarea>
@@ -1710,6 +1718,7 @@ $("sBody").addEventListener("change", (e) => {
   const t = e.target;
   if (t.id === "sTerm") setPage({ termTheme: t.value });
   if (t.id === "sVer") { pickedVersion = t.value; renderSettings(); }
+  if (t.id === "sClose") { setPage({ closeAsk: t.value, closeNeverByAsk: false }); renderSettings(); }
 });
 
 // ---------- jump and move to ----------
@@ -2204,14 +2213,56 @@ $("list").addEventListener("contextmenu", (e) => {
 window.addEventListener("pointerdown", (e) => { if (!e.target.closest("#menu")) closeMenu(); }, true);
 window.addEventListener("blur", closeMenu);
 
-// closeTab closes a tab, asking first when Settings say so, or when it is
-// working: its turn would be cut off.
+// closeTab closes a tab, asking first as Settings › General › Ask before
+// closing a tab says: always, only while the tab is busy, or never.
 async function closeTab(key) {
   const t = tab(key);
   if (!t) return;
-  const why = t.status === "working" ? "It is working: the turn in progress is cut off. " : "";
-  if ((page.confirmClose || why) && !(await sure(`Close ${t.name}?`, `${why}Its claude ends and the tab is removed for good.`, "Close tab"))) return;
+  const busy = t.status === "working" || t.status === "needs-you" || (t.kind === "browser" && views.get(t.key)?.loading);
+  const ask = page.closeAsk === "never" ? false : page.closeAsk === "working" ? busy : true;
+  if (ask && !(await askClose(t, busy))) return;
   await api(t.env, "DELETE", `/api/sessions/${t.id}`).catch((err) => say(err.message));
+}
+
+// closeWhat says what closing a tab does.
+function closeWhat(t, busy) {
+  if (t.kind === "claude") {
+    return (busy ? "Claude is still working here. Closing stops it; " : "Closing stops claude here; ") + "the conversation is kept, so you can resume it later.";
+  }
+  if (t.kind === "terminal") return t.runsClaude ? "Claude is running in this terminal. Closing stops it and the shell." : busy ? "A command is still running here. Closing stops it and the shell." : "Closing ends the shell in this tab.";
+  return "Closing the tab closes its page; the address stays in your history.";
+}
+
+// askClose asks before closing a tab; Don't ask again sets the setting to
+// Never when the tab is closed.
+function askClose(t, busy) {
+  $("cTitle").textContent = `Close ${t.name}?`;
+  $("cText").textContent = closeWhat(t, busy);
+  $("cNever").checked = false;
+  $("cHint").hidden = true;
+  return new Promise((resolve) => {
+    const done = (v) => {
+      if (v && $("cNever").checked) setPage({ closeAsk: "never", closeNeverByAsk: true });
+      $("closeDlg").close();
+      resolve(v);
+    };
+    $("closeForm").onsubmit = (e) => { e.preventDefault(); done(true); };
+    $("cCancel").onclick = () => done(false);
+    $("closeDlg").oncancel = () => resolve(false);
+    $("closeDlg").showModal();
+    $("cOk").focus();
+  });
+}
+$("cNever").addEventListener("change", () => { $("cHint").hidden = !$("cNever").checked; });
+
+// closeRow is Settings' Ask before closing a tab: a picker with a hint,
+// marked while Don't ask again turned it off.
+function closeRow() {
+  const v = page.closeAsk || "always";
+  const marked = v === "never" && page.closeNeverByAsk;
+  const hint = v === "never" ? (marked ? "Off since you chose \u201CDon\u2019t ask again\u201D" : "Never asks") : v === "working" ? "Only when the tab is busy" : "For every tab";
+  const opts = [["always", "Always"], ["working", "Only while working"], ["never", "Never"]].map(([k, l]) => `<option value="${k}" ${k === v ? "selected" : ""}>${l}</option>`).join("");
+  return `<div class="srow tall${marked ? " marked" : ""}"><span><label for="sClose">Ask before closing a tab</label><span class="hint2">${hint}</span></span><select id="sClose">${opts}</select></div>`;
 }
 
 // act runs one action on a target.

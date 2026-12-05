@@ -259,8 +259,17 @@ the depth). A group can't go into its own descendants. Without a mouse:
 *Move to…* and ⌘⇧↑/↓.
 
 **Other actions**: delete group (its contents move up to the parent; no
-tab is closed by deleting a group), close tab (⌘W; asks first while
-*Ask before closing a tab* is on, and always when the tab is working).
+tab is closed by deleting a group), close tab (⌘W).
+
+**Closing a tab.** Mockups `CloseTab.dc.html`, `CloseTabChecked.dc.html`.
+Whether ⌘W asks first follows Settings › General › *Ask before closing a
+tab*: **Always** (the default), **Only while working**, or **Never**. The
+question is a small 400 px dialog: *Close rpc-gateway?*, one line on what
+closing does (*Claude is still working here. Closing stops it; the
+conversation is kept, so you can resume it later.*), a **Don't ask again**
+checkbox, then *Cancel* and a red **Close tab**. Ticking the box shows *You
+can turn it back on in Settings › General.* and, on Close, sets the setting
+to Never.
 
 **Keyboard and accessibility.** The sidebar is an ARIA `tree`; rows are
 `treeitem`s with `aria-level` and, for containers, `aria-expanded`. ↑/↓
@@ -318,7 +327,8 @@ tab* on the left, in red.
 
 ### Settings
 
-Mockups: `Settings.dc.html` (General), `SettingsUpdates.dc.html`,
+Mockups: `Settings.dc.html` (General), `SettingsCloseNever.dc.html`,
+`SettingsUpdates.dc.html`,
 `SettingsChannelRc.dc.html`, `SettingsGoBack.dc.html`,
 `SettingsUpToDate.dc.html`, `SettingsStableAfterRc.dc.html`. The gear, or
 ⌘,. Two tabs under the title, **General** and **Updates** (a small blue dot
@@ -330,8 +340,13 @@ folder and *Open log*.
 - **Appearance**: Theme (Auto / Light / Dark), Terminal colours, Terminal
   scroll bar (off by default), Terminal font size, Tab rows (Detailed /
   Compact).
-- **Tabs**: Ask before closing a tab; Startup message for every Claude tab
-  (a switch; on, a text box, sent before each tab's own).
+- **Tabs**: *Ask before closing a tab*, a picker: Always / Only while
+  working / Never, with a hint under it (*For every tab*, *Only when the
+  tab is busy*). Set to Never by *Don't ask again*, the row is lightly
+  highlighted and says *Off since you chose "Don't ask again"*, so it is
+  easy to find and undo (mockup `SettingsCloseNever.dc.html`). Then
+  Startup message for every Claude tab (a switch; on, a text box, sent
+  before each tab's own).
 - **Notifications**: When a tab needs me, When a tab finishes, Only while I
   am in another window.
 
@@ -442,7 +457,7 @@ the tab, esc closes the list.
 than in a browser. `Main` is the window; most others import it with props
 (`theme`, `rows`, `contextMenu`, `newGroupIn`, `plusMenu`, `renameTab`,
 `resizing`, `activeTab`) or draw a dialog over it. `TabSettings` and
-`NewTab` take `kind`; `Settings` takes `page`, `channel`, `installed`,
+`NewTab` take `kind`; `Settings` takes `page`, `closeAsk`, `channel`, `installed`,
 `version` and `stableOut`.
 
 In the canvas's order:
@@ -467,7 +482,10 @@ In the canvas's order:
 | | `TabSettings.dc.html` | Tab settings, Claude, with the restart notice | [tab-settings](screenshots/tab-settings.png) |
 | | `TabSettingsTerminal.dc.html` | Tab settings, terminal | [tab-settings-terminal](screenshots/tab-settings-terminal.png) |
 | | `TabSettingsBrowser.dc.html` | Tab settings, browser | [tab-settings-browser](screenshots/tab-settings-browser.png) |
+| | `CloseTab.dc.html` | closing a tab: the confirmation | [close-tab](screenshots/close-tab.png) |
+| | `CloseTabChecked.dc.html` | "Don't ask again" ticked | [close-tab-checked](screenshots/close-tab-checked.png) |
 | Settings and updates | `Settings.dc.html` | Settings › General | [settings](screenshots/settings.png) |
+| | `SettingsCloseNever.dc.html` | General, closing set to Never | [settings-close-never](screenshots/settings-close-never.png) |
 | | `SettingsUpdates.dc.html` | Updates: an update is out | [settings-updates](screenshots/settings-updates.png) |
 | | `SettingsChannelRc.dc.html` | Updates: Release candidate channel | [settings-channel-rc](screenshots/settings-channel-rc.png) |
 | | `SettingsGoBack.dc.html` | Updates: going back to an older version | [settings-go-back](screenshots/settings-go-back.png) |

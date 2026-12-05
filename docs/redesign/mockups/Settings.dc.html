@@ -61,6 +61,12 @@ body{margin:0}
 </div>
 
 <div style="font-size: 11px; font-weight: 600; color: #8A92A2; padding: 14px 0 2px; margin-top: 10px; border-top: 1px solid #252A33">Tabs</div>
+<sc-if value="{{closeSel}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; align-items: center; gap: 12px; min-height: 40px; margin: 2px -8px; padding: 0 8px; border-radius: 6px; background: {{closeHl}}">
+<span style="flex: 1; display: flex; flex-direction: column; gap: 1px"><label for="setClose">Ask before closing a tab</label><span style="font-size: 12px; color: #8A92A2">{{closeHint}}</span></span>
+<select id="setClose" style="height: 28px; padding: 0 8px; border: 1px solid #2B313C; border-radius: 6px; background: #0F1115; color: #E6E8EC; font: inherit; font-size: 12px"><sc-for list="{{closeOpts}}" as="o" hint-placeholder-count="3"><option selected="{{o.on}}">{{o.label}}</option></sc-for></select>
+</div>
+</sc-if>
 <sc-for list="{{tabSw}}" as="r" hint-placeholder-count="2">
 <button type="button" onClick="{{r.flip}}" role="switch" aria-checked="{{r.on}}" style="display: flex; align-items: center; gap: 12px; width: 100%; min-height: 32px; padding: 0; border: 0; background: transparent; color: #E6E8EC; font: inherit; font-size: 13px; text-align: left; cursor: pointer"><span style="flex: 1">{{r.label}}</span><span style="{{r.track}}"><span style="{{r.knob}}"></span></span></button>
 </sc-for>
@@ -116,7 +122,7 @@ body{margin:0}
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"channel":{"editor":"enum","options":["stable","rc"],"default":"stable"},"installed":{"editor":"enum","options":["0.9.2","0.9.3","0.9.4-rc.2"],"default":"0.9.2"},"stableOut":{"editor":"boolean","default":false},"version":{"editor":"enum","options":["","0.9.3","0.9.2","0.9.1","0.9.4-rc.2"],"default":""},"page":{"editor":"enum","options":["general","updates"],"default":"general"},"$preview":{"width":1440,"height":900}}'>
+<script type="text/x-dc" data-dc-script data-props='{"closeAsk":{"editor":"enum","options":["always","working","never"],"default":"always"},"channel":{"editor":"enum","options":["stable","rc"],"default":"stable"},"installed":{"editor":"enum","options":["0.9.2","0.9.3","0.9.4-rc.2"],"default":"0.9.2"},"stableOut":{"editor":"boolean","default":false},"version":{"editor":"enum","options":["","0.9.3","0.9.2","0.9.1","0.9.4-rc.2"],"default":""},"page":{"editor":"enum","options":["general","updates"],"default":"general"},"$preview":{"width":1440,"height":900}}'>
 class Component extends DCLogic {
   renderVals() {
     const s = this.state || {};
@@ -136,6 +142,8 @@ class Component extends DCLogic {
     const check = sw('check', '', true);
     const startupSw = sw('startup', 'Startup message for every Claude tab', false);
     const page = s.page || this.props.page || 'general';
+    const PCLOSE = true; // Ask before closing a tab: Always / Only while working / Never
+    const closeVal = this.props.closeAsk || 'always';
     const truthy = (v) => v === true || v === 'true';
     const PROPC = true; // the channel + version layout is the Updates page
     const RC = PROPC && this.props.channel === 'rc';
@@ -179,7 +187,11 @@ class Component extends DCLogic {
       rowsSeg: seg('rows', [['two', 'Detailed'], ['one', 'Compact']], 'one'),
       fontSize: fs, fontDown: set('fs', Math.max(10, fs - 1)), fontUp: set('fs', Math.min(20, fs + 1)),
       termSw: [sw('scroll', 'Terminal scroll bar', false)],
-      tabSw: [sw('confirm', 'Ask before closing a tab', true), startupSw],
+      // Closing confirmation is a three-way choice; the dialog's "Don't ask again" sets it to Never.
+      closeSel: PCLOSE, closeHl: PCLOSE && closeVal === 'never' ? 'rgba(122,162,247,0.08)' : 'transparent',
+      closeOpts: [['always', 'Always'], ['working', 'Only while working'], ['never', 'Never']].map((o) => ({ label: o[1], on: o[0] === closeVal })),
+      closeHint: closeVal === 'never' ? 'Off since you chose \u201CDon\u2019t ask again\u201D' : closeVal === 'working' ? 'Only when the tab is busy' : 'For every tab',
+      tabSw: PCLOSE ? [startupSw] : [sw('confirm', 'Ask before closing a tab', true), startupSw],
       startupOn: startupSw.on,
       noteSw: [sw('nNeeds', 'When a tab needs me', true), sw('nDone', 'When a tab finishes', true), sw('nBg', 'Only while I am in another window', true)],
       check: check, flipCheck: check.flip, offCheck: !check.on,
