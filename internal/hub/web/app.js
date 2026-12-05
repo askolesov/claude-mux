@@ -232,6 +232,9 @@ if (winChan) {
 // the address (#key=…); the page takes it out of the address bar and keeps
 // it for this window, reloads included.
 const hubKey = (() => {
+  // Framed (the hub refuses that, but the key is worth a second lock), the
+  // page reads no key: the window's would let the frame drive the hub.
+  if (window.top !== window) return "";
   const m = /^#key=([A-Za-z0-9]+)$/.exec(location.hash);
   if (m) {
     try { sessionStorage.setItem("mux.key", m[1]); } catch { /* storage blocked: this load only */ }
