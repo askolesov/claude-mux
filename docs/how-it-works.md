@@ -260,7 +260,8 @@ claude [--resume <agentSessionId>] --settings ~/.claude-mux/backend-hooks.json -
 
 in a pty (creack/pty; ConPTY through go-pty on Windows), 120×40 until the
 page says its size. `--resume` is added only when claude has a transcript
-for that session (`~/.claude/projects/*/<id>.jsonl`). A tab where nothing
+for that session (`~/.claude/projects/*/<id>.jsonl`, or under
+`$CLAUDE_CONFIG_DIR` when that is set). A tab where nothing
 was said yet starts fresh. The child's environment gets `CLAUDE_MUX_ID`,
 `CLAUDE_MUX_HOOK`, `CLAUDE_MUX_HOOKS`, `CLAUDE_MUX_BIN`, `CLAUDE_MUX_PLUGIN`
 (see Tabs from inside a tab), `TERM=xterm-256color`, `COLORTERM=truecolor`
@@ -700,7 +701,9 @@ Versions 3 and 4 are v0.8:
   `startupMessage` `{enabled, message}`, as the global one is kept.
 - **hub.json 3:** environments are keyed by an `id` (local's is `local`),
   and their name is only a label; the page's `lastCwd` and `lastUrl` moved
-  from the names to the ids.
+  from the names to the ids. What a v0.7 page kept by name in the browser
+  (the last directories, folds, the selected tab) the page moves to the
+  ids itself, once per browser, when it first sees the environments.
 
 Everything is in `~/.claude-mux/` (`-state` moves it). On this machine:
 
