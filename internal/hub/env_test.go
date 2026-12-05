@@ -70,3 +70,39 @@ func TestCloseStopsPrepare(t *testing.T) {
 		t.Fatal("Close still waiting for the prepare after 5 s")
 	}
 }
+
+// A backend that doesn't stop when its stdin closes is killed by Kill, and
+// Close then returns: a quitting hub leaves no backend behind holding its
+// lock.
+func TestKillStopsALingeringBackend(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	prepare := func(context.Context, func(string)) ([]string, string, error) {
+		return []string{"/bin/sh", "-c", "echo $$ > " + pidFile + "; trap '' HUP TERM; while :; do sleep 1; done"}, "test", nil
+	}
+	e := newEnv(EnvConfig{ID: "x", Name: "x", Kind: KindSSH}, prepare, func() backend.StartupMessage { return backend.StartupMessage{} }, func() {})
+	go e.Supervise()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		e.mu.Lock()
+		running := e.cmd != nil
+		e.mu.Unlock()
+		if running {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the backend didn't start")
+		}
+	}
+	closed := make(chan struct{})
+	go func() { e.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Fatal("Close returned while the backend ignores its stdin")
+	case <-time.After(500 * time.Millisecond):
+	}
+	e.Kill()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close still waiting after Kill")
+	}
+}

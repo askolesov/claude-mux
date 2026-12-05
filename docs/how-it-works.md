@@ -566,6 +566,11 @@ JetBrains Mono are in `vendor/`, so the page needs no internet.
   only, connections only to the hub; frames may be any http or https
   address, since a browser tab's frame follows links (a frame is another
   origin, which reaches nothing of the page's).
+- No page may frame the hub's: every answer of the hub carries
+  `frame-ancestors 'none'` and `X-Frame-Options: DENY`, and a framed page
+  reads no key. A site in a browser tab could otherwise lay the hub's page,
+  which shares the window's key, invisibly over a decoy and turn a click
+  and some typing into keystrokes in a terminal.
 - **The hub's key.** Every request but the page's own files needs the
   key of this start of the hub: the `X-Claude-Mux-Key` header, or
   `?key=` on a WebSocket. The window or the browser opens the page as
@@ -803,7 +808,7 @@ Anything that reaches a backend can start processes as you, so:
   host could replay them.
 - the WebSockets (terminals and `/hub/ws`) keep gorilla's default origin
   check
-- the page has a Content Security Policy (see The page)
+- the page has a Content Security Policy, and no page may frame it (see The page)
 - the window binds nothing into its web view (see The window)
 - a browser tab's page proxy listens on loopback and answers only its own
   address as `Host`, and only with its key cookie; it refuses writes and

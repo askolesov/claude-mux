@@ -299,8 +299,13 @@ func (hh handler) toEnv(c *gin.Context) {
 // localOnly turns away requests that didn't come from this machine's own
 // page: a foreign Host (DNS rebinding), a foreign Origin, or a cross-site
 // write sent as a form instead of JSON. Anything that reaches a backend can
-// start processes.
+// start processes. And no page may frame the hub's: a site in a browser tab
+// could otherwise lay it, with the window's key, invisibly over a decoy and
+// have a click and some typing land in a terminal. The page's own CSP is a
+// meta tag, which can't say frame-ancestors.
 func localOnly(c *gin.Context) {
+	c.Header("Content-Security-Policy", "frame-ancestors 'none'")
+	c.Header("X-Frame-Options", "DENY")
 	host, _, err := net.SplitHostPort(c.Request.Host)
 	if err != nil || (host != "127.0.0.1" && host != "localhost") {
 		c.AbortWithStatus(http.StatusForbidden)

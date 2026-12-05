@@ -133,9 +133,16 @@ func (h *Hub) Start(addr, key string, d *Desktop) (stop func(), err error) {
 		select {
 		case <-closed:
 		case <-time.After(quitFor):
-			// A backend still going reads the end of its stdin, the pipe,
-			// once the hub has exited, and hangs up its tabs then.
-			fmt.Fprintf(os.Stderr, "claude-mux: quitting without waiting more than %s for the backends\n", quitFor)
+			// A backend still going after that may never stop by itself
+			// (Kill): kill it, as Close does after a minute.
+			fmt.Fprintf(os.Stderr, "claude-mux: killing the backends still running after %s\n", quitFor)
+			for _, e := range h.list() {
+				e.Kill()
+			}
+			select {
+			case <-closed:
+			case <-time.After(2 * time.Second):
+			}
 		}
 		close(done)
 		h.pages.close(nil)

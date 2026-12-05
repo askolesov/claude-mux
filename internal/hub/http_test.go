@@ -318,3 +318,25 @@ func TestKeyNotLogged(t *testing.T) {
 		t.Errorf("the key in the output: %s", all)
 	}
 }
+
+// No page may frame the hub's: not the page, not its API, not a backend's
+// answer through it.
+func TestNoFraming(t *testing.T) {
+	h, err := New(t.TempDir(), Backends{}, Connectors{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := withKey(h)
+	for _, path := range []string{"/", "/app.js", "/hub/info", "/env/nowhere/api/state"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = "127.0.0.1:7777"
+		handler.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Content-Security-Policy"); got != "frame-ancestors 'none'" {
+			t.Errorf("%s: Content-Security-Policy %q", path, got)
+		}
+		if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+			t.Errorf("%s: X-Frame-Options %q", path, got)
+		}
+	}
+}
