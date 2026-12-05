@@ -30,7 +30,8 @@ jobs:
       # WebKitGTK for; the internals have none of it.
       - run: CGO_ENABLED=1 go test -race ./internal/...
       # Known vulnerabilities in the code we call, ours or our modules'.
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      # Without cgo, as vet: the runner has no WebKitGTK for the window.
+      - run: CGO_ENABLED=0 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
   lint:
     runs-on: ubuntu-latest
