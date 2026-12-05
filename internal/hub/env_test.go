@@ -42,7 +42,9 @@ func TestCloseDuringPrepare(t *testing.T) {
 // environment stops the prepare, and Close returns: a quitting hub doesn't
 // wait for it.
 func TestCloseStopsPrepare(t *testing.T) {
-	stuck := Connectors{SSH: []string{"/bin/sh", "-c", "sleep 600"}} // the rest of the ssh command line goes to $0, $1, …
+	// exec: a dash on Linux would fork the sleep, which then holds the output
+	// until WaitDelay; the rest of the ssh command line goes to $0, $1, …
+	stuck := Connectors{SSH: []string{"/bin/sh", "-c", "exec sleep 600"}}
 	steps := make(chan string, 10)
 	prepare := func(ctx context.Context, step func(string)) ([]string, string, error) {
 		return stuck.Prepare(ctx, EnvConfig{ID: "x", Name: "x", Kind: KindSSH, Target: "devbox"}, Backends{}, nil, step)
