@@ -30,7 +30,7 @@ func connectedEnv(t *testing.T) *Env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close(); _ = srv.Close() })
-	e := newEnv(EnvConfig{Name: "devbox", Kind: KindLocal}, nil, nil, func() {})
+	e := newEnv(EnvConfig{ID: "d3v60x01", Name: "devbox", Kind: KindLocal}, nil, nil, func() {})
 	e.session = client
 	return e
 }
@@ -206,6 +206,48 @@ func TestBrowseCookiesKeepToTheirSite(t *testing.T) {
 	_ = res.Body.Close()
 	if strings.Contains(string(agent), cookiePlaceholder) || !strings.Contains(string(agent), `"cmx`) {
 		t.Errorf("the agent has no prefix")
+	}
+}
+
+// A site's cookies are kept by the environment's id: a login outlives a
+// rename of the environment and a new proxy port, and another environment's
+// proxy for the same origin doesn't get it.
+func TestBrowseLoginOutlivesRename(t *testing.T) {
+	var got string
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Cookie")
+		http.SetCookie(w, &http.Cookie{Name: "sid", Value: "in", Path: "/"})
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer site.Close()
+	e := connectedEnv(t)
+	var ps pages
+	defer ps.close(nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	get := func(e *Env) string {
+		t.Helper()
+		local, err := ps.open(e, site.URL+"/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := client.Get(local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		ps.close(nil) // the next one is a new proxy, on a new port
+		return got
+	}
+	get(e)
+	e.rename("build-box")
+	if c := get(e); c != "sid=in" {
+		t.Errorf("after a rename the site got %q", c)
+	}
+	other := connectedEnv(t)
+	other.cfg.ID = "0th3r001"
+	if c := get(other); c != "" {
+		t.Errorf("another environment's proxy got %q", c)
 	}
 }
 

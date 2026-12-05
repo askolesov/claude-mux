@@ -115,8 +115,14 @@ func main() {
 	}
 }
 
+// fail says why the hub can't go on, and exits. Started from Finder or
+// Explorer it also says so in a dialog (alert): its log is a file nobody
+// opens, and the app would just not start.
 func fail(err error) {
 	log.Print("claude-mux: ", err)
+	if startedByOS(os.Getenv("TERM"), os.Getppid()) {
+		alert(err.Error())
+	}
 	os.Exit(1)
 }
 

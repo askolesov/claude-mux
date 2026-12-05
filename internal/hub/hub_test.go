@@ -1,9 +1,11 @@
 package hub
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -54,11 +56,14 @@ func TestReorder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.envs = append(h.envs, newEnv(EnvConfig{Name: "devbox", Kind: KindSSH, Target: "devbox"}, nil, nil, func() {}))
+	h.envs = append(h.envs, newEnv(EnvConfig{ID: "d3v60x01", Name: "devbox", Kind: KindSSH, Target: "devbox"}, nil, nil, func() {}))
 	if err := h.Reorder([]string{"local"}); err == nil {
 		t.Error("a missing environment was accepted")
 	}
-	if err := h.Reorder([]string{"devbox", "local"}); err != nil {
+	if err := h.Reorder([]string{"devbox", "local"}); err == nil {
+		t.Error("ordered by name")
+	}
+	if err := h.Reorder([]string{"d3v60x01", "local"}); err != nil {
 		t.Fatal(err)
 	}
 	if envs := h.st.get().Environments; len(envs) != 2 || envs[0].Name != "devbox" {
@@ -119,18 +124,98 @@ func TestRename(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.envs = append(h.envs, newEnv(EnvConfig{Name: "devbox", Kind: KindSSH, Target: "devbox"}, nil, nil, func() {}))
+	h.envs = append(h.envs, newEnv(EnvConfig{ID: "d3v60x01", Name: "devbox", Kind: KindSSH, Target: "devbox"}, nil, nil, func() {}))
 	if err := h.Rename("local", "here"); err == nil {
 		t.Error("renamed local")
 	}
-	if err := h.Rename("devbox", "local"); err == nil {
-		t.Error("took a name in use")
+	if err := h.Rename("devbox", "build-box"); !errors.Is(err, errNoEnv) {
+		t.Errorf("renamed by name: %v", err)
 	}
-	if err := h.Rename("devbox", "build-box"); err != nil {
+	if err := h.Rename("d3v60x01", "build box"); err == nil {
+		t.Error("took a name with a space")
+	}
+	// A name is a label: another environment may have it too.
+	if err := h.Rename("d3v60x01", "local"); err != nil {
 		t.Fatal(err)
 	}
-	if envs := h.st.get().Environments; envs[1].Name != "build-box" || envs[1].Target != "devbox" {
+	if err := h.Rename("d3v60x01", "build-box"); err != nil {
+		t.Fatal(err)
+	}
+	if envs := h.st.get().Environments; envs[1].ID != "d3v60x01" || envs[1].Name != "build-box" || envs[1].Target != "devbox" {
 		t.Errorf("saved %+v", envs)
+	}
+}
+
+// Every environment added gets an id of its own, whatever its name.
+func TestAddGivesIDs(t *testing.T) {
+	c := Connectors{SSH: []string{"false"}} // found, and fails to connect
+	if !slices.Contains(c.Kinds(), KindSSH) {
+		t.Skip("no false to stand in for ssh")
+	}
+	h, err := New(t.TempDir(), Backends{}, c, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := h.Add("devbox", KindSSH, "devbox"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	envs := h.st.get().Environments
+	if len(envs) != 3 || envs[1].ID == "" || envs[1].ID == envs[2].ID || envs[1].ID == localID {
+		t.Errorf("saved %+v", envs)
+	}
+	for _, e := range envs[1:] {
+		if err := h.Remove(e.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// An environment is routed by its id: a rename changes nothing for its
+// backend's API, its terminals' WebSockets among them.
+func TestRoutesByID(t *testing.T) {
+	h, err := New(t.TempDir(), Backends{}, Connectors{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := connectedEnv(t)
+	e.cfg.Kind = KindSSH
+	h.envs = append(h.envs, e)
+	srv := httptest.NewServer(h.Handler())
+	defer srv.Close()
+	call := func(method, path, body string) int {
+		t.Helper()
+		req, err := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	if got := call("GET", "/env/d3v60x01/api/state", ""); got != http.StatusOK {
+		t.Fatalf("by id: %d", got)
+	}
+	if got := call("PUT", "/hub/environments/d3v60x01", `{"name":"build-box"}`); got != http.StatusNoContent {
+		t.Fatalf("rename: %d", got)
+	}
+	if got := call("GET", "/env/d3v60x01/api/state", ""); got != http.StatusOK {
+		t.Errorf("by id after the rename: %d", got)
+	}
+	for _, name := range []string{"devbox", "build-box"} {
+		if got := call("GET", "/env/"+name+"/api/state", ""); got != http.StatusNotFound {
+			t.Errorf("by name %s: %d", name, got)
+		}
+	}
+	if got := call("PUT", "/hub/environments/order", `{"ids":["d3v60x01","local"]}`); got != http.StatusNoContent {
+		t.Errorf("reorder: %d", got)
 	}
 }
 

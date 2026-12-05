@@ -1,9 +1,12 @@
 package hub
 
 import (
+	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +21,9 @@ const hubV2 = `{
   "settings": {
     "checkUpdates": false,
     "everyDays": 3,
-    "page": {"version": 1, "theme": "dark", "tabRows": "two"}
+    "page": {"version": 1, "theme": "dark", "tabRows": "two",
+      "lastCwd": {"devbox": "~/src", "local": "~/work", "gone": "/srv"},
+      "lastUrl": {"devbox": "http://localhost:5173"}}
   },
   "environments": [
     {"name": "devbox", "kind": "ssh", "target": "devbox"},
@@ -38,11 +43,28 @@ func TestStoreReadsV2(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := st.get()
-	if s.Version != 2 || s.Settings.CheckUpdates || s.Settings.EveryDays != 3 || !strings.Contains(string(s.Settings.Page), `"theme": "dark"`) {
+	if s.Version != 3 || s.Settings.CheckUpdates || s.Settings.EveryDays != 3 || !strings.Contains(string(s.Settings.Page), `"theme":"dark"`) {
 		t.Errorf("version %d, settings %+v", s.Version, s.Settings)
 	}
 	if len(s.Environments) != 2 || s.Environments[0].Name != "devbox" || s.Update.LastCheck.IsZero() {
 		t.Errorf("environments %+v, update %+v", s.Environments, s.Update)
+	}
+	// 2 → 3: every environment has an id, local "local", and the page's
+	// last directory and address follow the names to the ids.
+	devbox := s.Environments[0].ID
+	if !regexp.MustCompile(`^[0-9a-f]{8}$`).MatchString(devbox) || s.Environments[1].ID != localID {
+		t.Errorf("ids %+v", s.Environments)
+	}
+	var page struct {
+		LastCwd map[string]string `json:"lastCwd"`
+		LastURL map[string]string `json:"lastUrl"`
+	}
+	if err := json.Unmarshal(s.Settings.Page, &page); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(page.LastCwd, map[string]string{devbox: "~/src", localID: "~/work"}) ||
+		!maps.Equal(page.LastURL, map[string]string{devbox: "http://localhost:5173"}) {
+		t.Errorf("page %s", s.Settings.Page)
 	}
 	st.change(func(*hubState) {})
 	if saved := mustReadFile(t, filepath.Join(dir, "hub.json")); strings.Contains(saved, "resumeDefault") {
@@ -101,7 +123,10 @@ func TestStoreAddsLocal(t *testing.T) {
 	if envs := s.Environments; len(envs) != 1 || envs[0].Kind != KindLocal {
 		t.Errorf("environments %+v", envs)
 	}
-	if !s.Settings.CheckUpdates || s.Settings.EveryDays != 1 || s.Version != 2 {
+	if envs := s.Environments; envs[0].ID != localID || envs[0].Name != "local" {
+		t.Errorf("local %+v", envs[0])
+	}
+	if !s.Settings.CheckUpdates || s.Settings.EveryDays != 1 || s.Version != 3 {
 		t.Errorf("settings %+v", s.Settings)
 	}
 }
