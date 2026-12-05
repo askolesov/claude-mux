@@ -835,7 +835,8 @@ async function openPage(key, url) {
     v.frame.src = local;
   } catch (err) {
     v.loading = false;
-    v.frame.srcdoc = `<body style="font:14px system-ui;padding:32px;color:#8A92A2">${esc(err.message)}</body>`;
+    // The frame is white: the light theme's colours, as the proxy's own error page (browse.go).
+    v.frame.srcdoc = `<body style="font:14px system-ui;margin:0;padding:32px;color:#1D2129;background:#FFFFFF">${esc(err.message)}</body>`;
     render();
   }
 }

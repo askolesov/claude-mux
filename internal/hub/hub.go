@@ -103,6 +103,8 @@ func (h *Hub) Start(addr string) (stop func(), err error) {
 		go e.Supervise()
 	}
 	go h.updates.loop()
+	done := make(chan struct{})
+	go h.closeUnusedPages(done)
 	srv := &http.Server{Handler: h.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
@@ -118,6 +120,7 @@ func (h *Hub) Start(addr string) (stop func(), err error) {
 			go func() { defer wg.Done(); e.Close() }()
 		}
 		wg.Wait()
+		close(done)
 		h.pages.close(nil)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
