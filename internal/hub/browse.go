@@ -91,6 +91,12 @@ type page struct {
 	key     string   // the value of its key cookie, a secret of its own
 	keyName string   // the key cookie's name: cmux-key-<port>
 
+	// dialing is held while the proxy dials its site for the first time;
+	// pinned is the IP and port that dial reached, which every later
+	// connection dials (dial).
+	dialing sync.Mutex
+	pinned  string
+
 	mu      sync.Mutex
 	busy    int                  // requests in progress, a WebSocket among them
 	last    time.Time            // when the last one ended
@@ -288,7 +294,7 @@ func startPage(e *Env, target *url.URL) (*page, error) {
 			}
 		},
 		Transport: &http.Transport{
-			DialContext:         func(ctx context.Context, _, addr string) (net.Conn, error) { return e.dial(ctx, addr) },
+			DialContext:         func(ctx context.Context, _, addr string) (net.Conn, error) { return p.dial(ctx, addr) },
 			TLSHandshakeTimeout: 10 * time.Second,
 			ForceAttemptHTTP2:   false,
 		},
@@ -341,6 +347,29 @@ func startPage(e *Env, target *url.URL) (*page, error) {
 		}
 	}()
 	return p, nil
+}
+
+// dial connects to the site the way the first connection did: the backend
+// resolves the site's name once, and every later connection goes to the IP
+// that first one reached. Otherwise a site could answer once, point its name
+// at 127.0.0.1 or another address inside the environment (DNS rebinding),
+// and read what is there with its pages' same-origin requests. https is
+// still checked against the name: the transport takes the TLS server name
+// from the request's host, not from the address dialled. A new proxy, after
+// 10 idle minutes, resolves the name again.
+func (p *page) dial(ctx context.Context, addr string) (net.Conn, error) {
+	p.dialing.Lock()
+	if pinned := p.pinned; pinned != "" {
+		p.dialing.Unlock()
+		conn, _, err := p.env.dial(ctx, pinned)
+		return conn, err
+	}
+	defer p.dialing.Unlock()
+	conn, dialed, err := p.env.dial(ctx, addr)
+	if err == nil {
+		p.pinned = dialed
+	}
+	return conn, err
 }
 
 // sameOrigin says whether a request may go to the site: a read (GET or
@@ -448,11 +477,12 @@ func htmlEscape(s string) string {
 
 // dial opens a TCP connection to addr as the environment sees it, through
 // its backend: a stream of the pipe that, after the backend's 101, carries
-// the connection's bytes.
-func (e *Env) dial(ctx context.Context, addr string) (net.Conn, error) {
+// the connection's bytes. It answers the IP and port the backend connected
+// to as well.
+func (e *Env) dial(ctx context.Context, addr string) (net.Conn, string, error) {
 	conn, err := e.open()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if d, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(d)
@@ -460,22 +490,27 @@ func (e *Env) dial(ctx context.Context, addr string) (net.Conn, error) {
 	req := "GET /api/dial?addr=" + url.QueryEscape(addr) + " HTTP/1.1\r\nHost: backend\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n"
 	if _, err := io.WriteString(conn, req); err != nil {
 		_ = conn.Close()
-		return nil, err
+		return nil, "", err
 	}
 	r := bufio.NewReader(conn)
 	res, err := http.ReadResponse(r, nil)
 	if err != nil {
 		_ = conn.Close()
-		return nil, err
+		return nil, "", err
 	}
 	if res.StatusCode != http.StatusSwitchingProtocols {
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
 		_ = res.Body.Close()
 		_ = conn.Close()
-		return nil, fmt.Errorf("%s: %s", addr, backendError(msg, res.Status))
+		return nil, "", fmt.Errorf("%s: %s", addr, backendError(msg, res.Status))
+	}
+	dialed := res.Header.Get("X-Dialed")
+	if _, _, err := net.SplitHostPort(dialed); err != nil {
+		_ = conn.Close()
+		return nil, "", fmt.Errorf("%s: the backend didn't say which address it connected to", addr)
 	}
 	_ = conn.SetDeadline(time.Time{})
-	return &bufConn{Conn: conn, r: r}, nil
+	return &bufConn{Conn: conn, r: r}, dialed, nil
 }
 
 // backendError is the error a backend answered with ({"error": …}), or
