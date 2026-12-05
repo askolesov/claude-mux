@@ -1,0 +1,23 @@
+---
+name: tabs
+description: Use when the user asks to open, close, rename or list tabs in claude-mux (the window this session runs in), to start another Claude, terminal or browser tab, to run something in a new terminal tab, to open a page in a browser tab, or to send a prompt to another tab and read what it printed. Only tabs of this environment.
+---
+
+# claude-mux tabs
+
+This session runs in a claude-mux tab. `"$CLAUDE_MUX_BIN" tab …` manages the tabs of
+this environment (this machine, or the SSH host or container this tab runs
+in). Run it with the Bash tool, quoting the variable.
+
+```
+%USAGE%```
+
+- `tab list` first, to see the tree and the ids; `*` is this tab.
+- A new tab goes next to this one, in its group, unless --group or --top
+  says otherwise; a terminal or Claude tab starts in this session's
+  directory unless --cwd says otherwise.
+- To give another Claude tab work: `tab send TAB "the prompt"`, then
+  `tab screen TAB` (or its status in `tab list`: working, ready, needs-you)
+  to follow it. Don't busy-wait: check again after a while.
+- Close a tab only when the user asked for it, or it is one you opened for
+  a finished job; never close this tab (self) unless asked.

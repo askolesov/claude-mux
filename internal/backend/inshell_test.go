@@ -26,7 +26,7 @@ func TestIsClaude(t *testing.T) {
 }
 
 func TestClaudeInTerminalWithoutHooks(t *testing.T) {
-	s := &Session{ID: "t", Kind: KindTerminal, status: StatusIdle, startedAt: time.Now().Add(-time.Minute)}
+	s := &Session{SavedTab: SavedTab{ID: "t", Kind: KindTerminal}, status: StatusIdle, startedAt: time.Now().Add(-time.Minute)}
 	m := &Manager{sessions: []*Session{s}}
 	s.fgPgid, s.fgClaude = 42, true // read once for pgid 42
 	s.lastOutput = time.Now()
@@ -46,7 +46,7 @@ func TestClaudeInTerminalWithoutHooks(t *testing.T) {
 }
 
 func TestClaudeInTerminalHooksWin(t *testing.T) {
-	s := &Session{ID: "t", Kind: KindTerminal, status: StatusNeedsYou, runsClaude: true, hooked: true, fgPgid: 42}
+	s := &Session{SavedTab: SavedTab{ID: "t", Kind: KindTerminal}, status: StatusNeedsYou, runsClaude: true, hooked: true, fgPgid: 42}
 	m := &Manager{sessions: []*Session{s}}
 	m.followForeground(s, fgRunning, 42)
 	if v := s.View(); v.Status != StatusNeedsYou {

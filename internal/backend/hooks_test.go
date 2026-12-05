@@ -8,7 +8,7 @@ import (
 // hookTab is a manager with one tab of kind, as if its process had just
 // started, with status st and session id sid.
 func hookTab(kind Kind, st Status, sid string) (*Manager, *Session) {
-	s := &Session{ID: "t", Kind: kind, AgentSessionID: sid, status: st}
+	s := &Session{SavedTab: SavedTab{ID: "t", Kind: kind, AgentSessionID: sid}, status: st}
 	return &Manager{sessions: []*Session{s}}, s
 }
 
@@ -76,6 +76,29 @@ func TestApplyHookTerminalTakesClaude(t *testing.T) {
 	}
 }
 
+// A claude the terminal's claude runs (claude -p) inherits the tab's hook
+// address: its events, its end above all, leave the tab to the outer one.
+func TestApplyHookTerminalIgnoresNestedClaude(t *testing.T) {
+	m, s := hookTab(KindTerminal, StatusIdle, "")
+	_ = m.ApplyHook("t", HookPayload{Event: "SessionStart", SessionID: "outer", Source: "startup"})
+	_ = m.ApplyHook("t", HookPayload{Event: "UserPromptSubmit", SessionID: "outer"})
+	_ = m.ApplyHook("t", HookPayload{Event: "SessionStart", SessionID: "nested", Source: "startup"})
+	_ = m.ApplyHook("t", HookPayload{Event: "Stop", SessionID: "nested"})
+	_ = m.ApplyHook("t", HookPayload{Event: "SessionEnd", SessionID: "nested"})
+	if v := s.View(); !v.RunsClaude || !v.Hooked || v.Status != StatusWorking || v.AgentSessionID != "outer" {
+		t.Errorf("the nested claude moved the tab: %+v", v)
+	}
+	// The outer one ends; the next claude typed there is the tab's.
+	_ = m.ApplyHook("t", HookPayload{Event: "SessionEnd", SessionID: "outer"})
+	if v := s.View(); v.RunsClaude || v.Status != StatusIdle || v.AgentSessionID != "" {
+		t.Errorf("after the outer claude ended: %+v", v)
+	}
+	_ = m.ApplyHook("t", HookPayload{Event: "SessionStart", SessionID: "second", Source: "startup"})
+	if v := s.View(); !v.RunsClaude || v.Status != StatusReady || v.AgentSessionID != "second" {
+		t.Errorf("a second claude: %+v", v)
+	}
+}
+
 func TestApplyHookBrowserIgnored(t *testing.T) {
 	m, s := hookTab(KindBrowser, StatusIdle, "")
 	_ = m.ApplyHook("t", HookPayload{Event: "Stop", SessionID: "x"})
@@ -97,7 +120,7 @@ func TestApplyHookFollowsInSessionResume(t *testing.T) {
 }
 
 func TestTerminalCommandFinishedIsUnseen(t *testing.T) {
-	s := &Session{ID: "t", Kind: KindTerminal, status: StatusIdle, startedAt: time.Now().Add(-time.Minute)}
+	s := &Session{SavedTab: SavedTab{ID: "t", Kind: KindTerminal}, status: StatusIdle, startedAt: time.Now().Add(-time.Minute)}
 	s.setStatus(StatusWorking)
 	if s.View().Unseen {
 		t.Fatal("unseen while the command runs")

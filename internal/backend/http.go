@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -49,8 +48,8 @@ func NewHandler(m *Manager) http.Handler {
 	api.GET("/dirs", h.dirs)
 	api.GET("/dial", h.dial)
 	api.PUT("/global-message", h.setGlobalMessage)
-	api.POST("/agents/:kind/check", h.checkAgent)
-	api.POST("/agents/:kind/install", h.installAgent)
+	api.POST("/claude/check", h.checkClaude)
+	api.POST("/claude/install", h.installClaude)
 	return r
 }
 
@@ -101,14 +100,14 @@ func respond(c *gin.Context, v any, err error) {
 
 // StateView is the backend's whole state, as the page gets it.
 type StateView struct {
-	Agents     map[Kind]Agent `json:"agents"`
-	Sessions   []SessionView  `json:"sessions"`
-	Groups     []Group        `json:"groups"`
-	DefaultCwd string         `json:"defaultCwd"`
+	Claude     Claude        `json:"claude"`
+	Sessions   []SessionView `json:"sessions"`
+	Groups     []Group       `json:"groups"`
+	DefaultCwd string        `json:"defaultCwd"`
 }
 
 func (h *Handler) snapshot() StateView {
-	return StateView{Agents: h.m.Agents(), Sessions: h.m.List(), Groups: h.m.Groups(), DefaultCwd: h.m.defaultCwd}
+	return StateView{Claude: h.m.Claude(), Sessions: h.m.List(), Groups: h.m.Groups(), DefaultCwd: h.m.defaultCwd}
 }
 
 func (h *Handler) state(c *gin.Context) { c.JSON(http.StatusOK, h.snapshot()) }
@@ -120,21 +119,16 @@ func (h *Handler) events(c *gin.Context) {
 
 func (h *Handler) create(c *gin.Context) {
 	var req struct {
-		Kind          Kind       `json:"kind" binding:"required"`
-		Name          string     `json:"name"`
-		Parent        string     `json:"parent"`
-		After         string     `json:"after"` // a child of parent to go after; "" for its end
-		Cwd           string     `json:"cwd"`
-		Args          string     `json:"args"`
-		Resume        ResumeMode `json:"resume"`
-		ResumeMessage string     `json:"resumeMessage"`
-		Shell         string     `json:"shell"`
-		URL           string     `json:"url"`
+		Kind   Kind   `json:"kind" binding:"required"`
+		Name   string `json:"name"`
+		Parent string `json:"parent"`
+		After  string `json:"after"` // a child of parent to go after; "" for its end
+		optionsRequest
 	}
 	if !bind(c, &req) {
 		return
 	}
-	s, err := h.m.Create(req.Kind, req.Name, req.Parent, req.After, Options{Cwd: req.Cwd, Args: strings.Fields(req.Args), Resume: req.Resume, ResumeMessage: req.ResumeMessage, Shell: req.Shell, URL: req.URL})
+	s, err := h.m.Create(req.Kind, req.Name, req.Parent, req.After, req.options())
 	if err != nil {
 		respond(c, nil, err)
 		return
@@ -142,20 +136,26 @@ func (h *Handler) create(c *gin.Context) {
 	respond(c, s.View(), nil)
 }
 
+// optionsRequest is a tab's Options as New tab and Tab settings send them:
+// the arguments as one line.
+type optionsRequest struct {
+	Cwd            string         `json:"cwd"`
+	Args           string         `json:"args"`
+	StartupMessage StartupMessage `json:"startupMessage"`
+	Shell          string         `json:"shell"`
+	URL            string         `json:"url"`
+}
+
+func (r optionsRequest) options() Options {
+	return Options{Cwd: r.Cwd, Args: strings.Fields(r.Args), StartupMessage: r.StartupMessage, Shell: r.Shell, URL: r.URL}
+}
+
 // configure takes the tab's settings as Tab settings saves them.
 func (h *Handler) configure(c *gin.Context) {
-	var req struct {
-		Cwd           string     `json:"cwd"`
-		Args          string     `json:"args"`
-		Resume        ResumeMode `json:"resume"`
-		ResumeMessage string     `json:"resumeMessage"`
-		Shell         string     `json:"shell"`
-		URL           string     `json:"url"`
+	var req optionsRequest
+	if bind(c, &req) {
+		respond(c, nil, h.m.Configure(c.Param("id"), req.options()))
 	}
-	if !bind(c, &req) {
-		return
-	}
-	respond(c, nil, h.m.Configure(c.Param("id"), Options{Cwd: req.Cwd, Args: strings.Fields(req.Args), Resume: req.Resume, ResumeMessage: req.ResumeMessage, Shell: req.Shell, URL: req.URL}))
 }
 
 func (h *Handler) rename(c *gin.Context) {
@@ -237,31 +237,13 @@ func (h *Handler) setGlobalMessage(c *gin.Context) {
 	}
 }
 
-// agentKind is the :kind of an agents route, or an answered 400.
-func agentKind(c *gin.Context) (Kind, bool) {
-	k := Kind(c.Param("kind"))
-	if !k.agent() {
-		respond(c, nil, fmt.Errorf("%q isn't an agent", k))
-		return "", false
-	}
-	return k, true
-}
+func (h *Handler) checkClaude(c *gin.Context) { respond(c, h.m.CheckClaude(), nil) }
 
-func (h *Handler) checkAgent(c *gin.Context) {
-	if k, ok := agentKind(c); ok {
-		respond(c, h.m.CheckAgent(k), nil)
-	}
-}
-
-// installAgent runs an agent's official installer, which takes a while, and
+// installClaude runs claude's official installer, which takes a while, and
 // streams its output as it comes. The install goes on if the page goes away.
-func (h *Handler) installAgent(c *gin.Context) {
-	k, ok := agentKind(c)
-	if !ok {
-		return
-	}
+func (h *Handler) installClaude(c *gin.Context) {
 	out := stream.NewLines(c)
-	out.End(h.m.InstallAgent(context.WithoutCancel(c.Request.Context()), k, out))
+	out.End(h.m.InstallClaude(context.WithoutCancel(c.Request.Context()), out))
 }
 
 func (h *Handler) close(c *gin.Context)   { respond(c, nil, h.m.Close(c.Param("id"))) }

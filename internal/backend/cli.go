@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -48,10 +47,8 @@ func cliRoutes(r *gin.Engine, m *Manager, token string) {
 			respond(c, nil, err)
 			return
 		}
-		o := Options{Cwd: req.Cwd, Args: strings.Fields(req.Args), Resume: ResumeOff, Shell: req.Shell, URL: req.URL}
-		if strings.TrimSpace(req.Message) != "" {
-			o.Resume, o.ResumeMessage = ResumeCustom, req.Message
-		}
+		o := Options{Cwd: req.Cwd, Args: strings.Fields(req.Args), Shell: req.Shell, URL: req.URL,
+			StartupMessage: StartupMessage{Enabled: strings.TrimSpace(req.Message) != "", Message: req.Message}}
 		if req.Kind == "" {
 			req.Kind = KindClaude
 		}
@@ -60,7 +57,6 @@ func cliRoutes(r *gin.Engine, m *Manager, token string) {
 			respond(c, nil, err)
 			return
 		}
-		m.changes.Notify()
 		respond(c, s.View(), nil)
 	})
 	g.DELETE("/tabs/:ref", func(c *gin.Context) {
@@ -162,22 +158,17 @@ func (m *Manager) placeFor(group string, top bool, near string) (parent, after s
 	return "", "", nil
 }
 
-// Send types text into a tab's terminal, then Enter on its own: text and
-// Enter that arrive together are a paste to claude, which keeps the Enter
-// as a newline.
+// Send types text into a tab's terminal, then Enter unless enter is false
+// (typeLine).
 func (m *Manager) Send(s *Session, text string, enter bool) error {
 	if !s.running() {
 		return errors.New("nothing runs in that tab")
 	}
-	if text != "" {
+	if !enter {
 		s.write([]byte(text))
+		return nil
 	}
-	if enter {
-		if text != "" {
-			time.Sleep(enterDelay)
-		}
-		s.write([]byte("\r"))
-	}
+	<-s.typeLine(text)
 	return nil
 }
 

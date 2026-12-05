@@ -210,7 +210,7 @@ func TestStartupMessageLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	long := `{"startupMessage":{"enabled":true,"message":"` + strings.Repeat("x", maxStartupMessage+1) + `"}}`
+	long := `{"startupMessage":{"enabled":true,"message":"` + strings.Repeat("x", backend.MaxStartupMessage+1) + `"}}`
 	if err := h.SetSettings([]byte(long)); err == nil {
 		t.Error("took a startup message over the limit")
 	}

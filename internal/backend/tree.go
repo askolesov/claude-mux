@@ -147,12 +147,13 @@ func (m *Manager) setPlace(id, parent, key string) error {
 
 // CreateGroup makes a group in parent, after a child of it or at its end.
 func (m *Manager) CreateGroup(name, parent, after string) (Group, error) {
-	if name = strings.TrimSpace(name); name == "" {
-		return Group{}, errors.New("a group needs a name")
+	name, err := checkName(name)
+	if err != nil {
+		return Group{}, err
 	}
 	m.mu.Lock()
 	g := &Group{ID: newID(), Name: name, Parent: parent}
-	err := m.validParent(parent, "")
+	err = m.validParent(parent, "")
 	if err == nil {
 		g.Order, err = m.place(g.ID, parent, "", after)
 	}
@@ -170,8 +171,9 @@ func (m *Manager) CreateGroup(name, parent, after string) (Group, error) {
 
 // RenameGroup gives a group a new name.
 func (m *Manager) RenameGroup(id, name string) error {
-	if name = strings.TrimSpace(name); name == "" {
-		return errors.New("a group needs a name")
+	name, err := checkName(name)
+	if err != nil {
+		return err
 	}
 	m.mu.Lock()
 	g := m.group(id)

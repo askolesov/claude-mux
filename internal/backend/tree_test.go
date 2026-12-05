@@ -35,7 +35,8 @@ func TestKeyBetween(t *testing.T) {
 func tree(t *testing.T) *Manager {
 	m := &Manager{stateFile: filepath.Join(t.TempDir(), "backend.json")}
 	m.groups = []*Group{{ID: "g1", Name: "api", Order: "V"}, {ID: "g2", Name: "pay", Parent: "g1", Order: "V"}}
-	m.sessions = []*Session{{ID: "t1", Order: "F"}, {ID: "t2", Parent: "g1", Order: "F"}, {ID: "t3", Parent: "g2", Order: "V"}}
+	m.sessions = []*Session{
+		{SavedTab: SavedTab{ID: "t1", Order: "F"}}, {SavedTab: SavedTab{ID: "t2", Parent: "g1", Order: "F"}}, {SavedTab: SavedTab{ID: "t3", Parent: "g2", Order: "V"}}}
 	return m
 }
 
@@ -78,7 +79,7 @@ func TestMove(t *testing.T) {
 
 func TestDeleteGroup(t *testing.T) {
 	m := tree(t)
-	m.sessions = append(m.sessions, &Session{ID: "t4", Order: "k"}) // after g1 at the root
+	m.sessions = append(m.sessions, &Session{SavedTab: SavedTab{ID: "t4", Order: "k"}}) // after g1 at the root
 	if err := m.DeleteGroup("g1"); err != nil {
 		t.Fatal(err)
 	}
@@ -101,5 +102,23 @@ func TestCreateGroup(t *testing.T) {
 	}
 	if _, err := m.CreateGroup("x", "nope", ""); err == nil {
 		t.Error("created a group in a missing parent")
+	}
+}
+
+// A group's name follows the same rule as a tab's (checkName).
+func TestGroupNames(t *testing.T) {
+	m := tree(t)
+	if _, err := m.CreateGroup("two\nlines", "", ""); err == nil {
+		t.Error("made a group named over two lines")
+	}
+	g, err := m.CreateGroup("  ops ", "", "")
+	if err != nil || g.Name != "ops" {
+		t.Fatalf("%+v %v", g, err)
+	}
+	if err := m.RenameGroup(g.ID, "a\rb"); err == nil {
+		t.Error("renamed a group over two lines")
+	}
+	if err := m.RenameGroup(g.ID, " "); err == nil {
+		t.Error("renamed a group to nothing")
 	}
 }

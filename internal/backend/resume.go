@@ -7,33 +7,29 @@ import (
 	"strings"
 )
 
-// ResumeMode says whether a tab has a startup message: a first prompt it
-// gets whenever its claude starts again (claude-mux restarted, Restart,
-// Resume). The text is kept while it is off, to turn it back on.
-type ResumeMode string
-
-const (
-	ResumeCustom ResumeMode = "custom" // the tab's own message
-	ResumeOff    ResumeMode = "off"    // no message of its own; the global one still comes
-)
-
-func (r ResumeMode) valid() error {
-	if r != ResumeCustom && r != ResumeOff {
-		return fmt.Errorf("unknown resume mode %q", r)
-	}
-	return nil
-}
-
-// StartupMessage is a first prompt and whether it is on. The page's
-// Settings set one for every tab, the global message, which the hub gives a
-// backend at launch (-global, Flag) and on every change (PUT
-// /api/global-message). Before v0.7 the hub kept the same thing as the
-// resume default; it still passes that (-resume), only so that a
-// backend.json from then upgrades with each tab keeping the message it had
-// (migrations.go).
+// StartupMessage is a first prompt a tab gets whenever its claude starts
+// again (claude-mux restarted, Restart, Resume), and whether it is on; the
+// text is kept while it is off, to turn it back on. There are two: the
+// page's Settings set the global one, which every tab gets, and the hub
+// gives a backend at launch (-global, Flag) and on every change (PUT
+// /api/global-message); and each tab may have its own (Tab settings), which
+// comes after the global one.
 type StartupMessage struct {
 	Enabled bool   `json:"enabled"`
 	Message string `json:"message"`
+}
+
+// MaxStartupMessage caps a startup message: it travels in the backend's and
+// claude's command lines.
+const MaxStartupMessage = 4000
+
+// Validate checks the message's length, the one rule for the global
+// message and a tab's own.
+func (m StartupMessage) Validate() error {
+	if len(m.Message) > MaxStartupMessage {
+		return fmt.Errorf("the startup message is over %d characters", MaxStartupMessage)
+	}
+	return nil
 }
 
 // Flag is the message as a backend argument: base64url, so that it passes
@@ -64,12 +60,8 @@ func (m StartupMessage) text() string {
 // startupPrompt is what a tab gets as its first prompt when its claude
 // starts again: the global message, then the tab's own, a blank line
 // between; "" for neither.
-func startupPrompt(global StartupMessage, mode ResumeMode, own string) string {
-	tab := ""
-	if mode == ResumeCustom {
-		tab = strings.TrimSpace(own)
-	}
-	switch g := global.text(); {
+func startupPrompt(global, own StartupMessage) string {
+	switch g, tab := global.text(), own.text(); {
 	case g == "":
 		return tab
 	case tab == "":

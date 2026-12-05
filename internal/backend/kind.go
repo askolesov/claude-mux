@@ -26,10 +26,6 @@ func (k Kind) valid() error {
 	return nil
 }
 
-// agent reports whether the kind runs an agent, which has hooks, a
-// conversation to continue and a startup message.
-func (k Kind) agent() bool { return k == KindClaude }
-
 // process reports whether the kind runs a process in a pty. A browser tab
 // is a page the window shows; its backend only connects it (Dial).
 func (k Kind) process() bool { return k != KindBrowser }
@@ -39,29 +35,28 @@ func (k Kind) process() bool { return k != KindBrowser }
 // arguments; a terminal a directory and a command (Shell, "" for the login
 // shell); a browser tab its address.
 type Options struct {
-	Cwd           string
-	Args          []string
-	Resume        ResumeMode
-	ResumeMessage string
-	Shell         string
-	URL           string
+	Cwd            string
+	Args           []string
+	StartupMessage StartupMessage
+	Shell          string
+	URL            string
 }
 
 // normalize keeps what the kind takes and checks it: a directory that
-// exists ("~" for home, "" for def), an address with a scheme (http:// when
-// none is typed).
+// exists ("~" for home, "" for def), a startup message within its cap, an
+// address with a scheme (http:// when none is typed).
 func (o Options) normalize(k Kind, def string) (Options, error) {
 	switch k {
 	case KindBrowser:
 		u, err := pageURL(o.URL)
 		return Options{URL: u}, err
 	case KindTerminal:
-		o = Options{Cwd: o.Cwd, Shell: strings.TrimSpace(o.Shell), Resume: ResumeOff}
+		o = Options{Cwd: o.Cwd, Shell: strings.TrimSpace(o.Shell)}
 	}
-	if err := o.Resume.valid(); err != nil {
+	o.StartupMessage.Message = strings.TrimSpace(o.StartupMessage.Message)
+	if err := o.StartupMessage.Validate(); err != nil {
 		return o, err
 	}
-	o.ResumeMessage = strings.TrimSpace(o.ResumeMessage)
 	if o.Cwd = expandHome(strings.TrimSpace(o.Cwd)); o.Cwd == "" {
 		o.Cwd = def
 	}

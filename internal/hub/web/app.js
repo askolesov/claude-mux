@@ -41,8 +41,9 @@ const GROUP_KEY = SHIFT_ALT + "N";
 // claudeLike: the tab runs claude, its own or one typed in a terminal.
 const claudeLike = (t) => t.kind === "claude" || !!t.runsClaude;
 // Claude's frequent flags, offered as checkboxes under the arguments.
-const FLAGS_BY_KIND = { claude: ["--dangerously-skip-permissions", "--chrome"], terminal: [], browser: [] };
-const FLAGS = FLAGS_BY_KIND.claude; // the ones before v0.8, which only ran claude
+const FLAGS = ["--dangerously-skip-permissions", "--chrome"];
+// flagsOf is the frequent flags a kind's tab offers: only Claude's has any.
+const flagsOf = (kind) => (kind === "claude" ? FLAGS : []);
 const FLAG_SHORT = { "--dangerously-skip-permissions": "skip permissions", "--chrome": "chrome" };
 const KIND_TEXT = { local: "This machine", ssh: "SSH host", docker: "Docker container", wsl: "WSL distro" };
 
@@ -57,7 +58,7 @@ const PAGE_DEFAULTS = {
   notifyNeeds: true, notifyReady: true, notifyAway: true,
   // What New tab starts from: the options of the last Claude tab started.
   lastTabs: {
-    claude: { startup: false, message: "", args: "", flags: [...FLAGS_BY_KIND.claude] },
+    claude: { startup: false, message: "", args: "", flags: [...FLAGS] },
   },
   lastKind: "claude",
   // The directory of the last tab started, by environment name.
@@ -66,25 +67,15 @@ const PAGE_DEFAULTS = {
   lastUrl: {},
 };
 // PAGE_STEPS upgrade the page's settings, one version each, like the
-// hub's and the backends' files. Never remove one.
+// hub's and the backends' files, from PAGE_FIRST, the version v0.7.0 wrote:
+// PAGE_STEPS[i] upgrades version PAGE_FIRST + i. Settings from before it
+// are dropped for the defaults. Never remove or change a step once
+// released: add the next one.
+const PAGE_FIRST = 1;
 const PAGE_STEPS = [
-  // 0 → 1 (v0.7): one layout, no sort, no font choice; New tab repeats the
-  // last tab instead of its own defaults.
-  (p) => {
-    if (p.newArgs !== undefined || p.newFlags !== undefined) {
-      const flags = p.newFlags || [];
-      p.lastTab = {
-        startup: false, message: "",
-        args: [...flags.filter((f) => !FLAGS.includes(f)), p.newArgs || ""].join(" ").trim(),
-        flags: flags.filter((f) => FLAGS.includes(f)),
-      };
-    }
-    if (p.termSize > 20) p.termSize = 20;
-    for (const k of ["layout", "sort", "termFont", "newEnv", "newCwd", "newArgs", "newFlags", "notifyExited", "badge"]) delete p[k];
-  },
-  // 1 → 2 (v0.7.12): compact tab rows by default. Every saved page carried
-  // the old default, so a page on Detailed is asked once (askCompact).
-  (p) => { if (p.tabRows === "two") p.askCompact = true; },
+  // 1 → 2 (v0.7.12): compact tab rows by default. A page on Detailed was
+  // asked once whether to switch; it stays on Detailed now.
+  () => {},
   // 2 → 3 (v0.7.16): the last directory moves from this browser's storage,
   // which an OS reinstall or another browser doesn't have, to the hub.
   (p) => {
@@ -109,27 +100,20 @@ const PAGE_STEPS = [
     if (p.confirmClose === false) p.closeAsk = "working";
     delete p.confirmClose;
   },
+  // 5 → 6 (v0.8): the question about compact rows is gone.
+  (p) => { delete p.askCompact; },
 ];
+const PAGE_VERSION = PAGE_FIRST + PAGE_STEPS.length;
 function upgradePage(saved) {
-  const p = { ...saved };
-  for (let v = p.version || 0; v < PAGE_STEPS.length; v++) PAGE_STEPS[v](p);
-  p.version = Math.max(p.version || 0, PAGE_STEPS.length);
+  // None yet, or from before v0.7.0: the defaults.
+  const p = (saved?.version || 0) < PAGE_FIRST ? {} : { ...saved };
+  for (let v = p.version || PAGE_VERSION; v < PAGE_VERSION; v++) PAGE_STEPS[v - PAGE_FIRST](p);
+  p.version = Math.max(p.version || 0, PAGE_VERSION);
   return { ...PAGE_DEFAULTS, ...p };
 }
 let page = upgradePage((() => { try { return JSON.parse(store.get("mux.page") || "{}"); } catch { return {}; } })());
 let saving = null; // the settings changed here that the hub hasn't confirmed yet
 let saveTimer = 0;
-
-// Before v0.5 the page kept its choices in this browser only.
-function oldPageSettings() {
-  const old = {};
-  if (store.get("mux.theme")) old.theme = store.get("mux.theme");
-  if (store.get("mux.termTheme")) old.termTheme = store.get("mux.termTheme") === "tokyo-night" ? "tokyo" : store.get("mux.termTheme");
-  if (store.get("mux.lastArgs")) old.newArgs = store.get("mux.lastArgs");
-  const flags = [store.get("mux.skip") === "1" && FLAGS[0], store.get("mux.chrome") === "1" && FLAGS[1]].filter(Boolean);
-  if (flags.length) old.newFlags = flags;
-  return old;
-}
 
 function setPage(patch) {
   page = { ...page, ...patch };
@@ -294,11 +278,12 @@ const backendOf = (name) => env(name)?.backend;
 const sessionsOf = (name) => backendOf(name)?.sessions || [];
 const groupsIn = (name) => backendOf(name)?.groups || [];
 const groupOf = (name, id) => groupsIn(name).find((g) => g.id === id);
-const hasAgent = (name, kind) => !!backendOf(name)?.agents?.[kind]?.path;
-// canStart: the environment can start a tab of kind; a terminal needs no agent.
-const canStart = (name, kind = "claude") => env(name)?.state === "connected" && (kind !== "claude" || hasAgent(name, kind));
-// health: ok (connected), problem (failed) or connecting. A missing agent
-// isn't the environment's problem: it is asked about when a tab of it starts.
+const hasClaude = (name) => !!backendOf(name)?.claude?.path;
+// canStart: the environment can start a tab of kind; only a Claude tab
+// needs claude.
+const canStart = (name, kind = "claude") => env(name)?.state === "connected" && (kind !== "claude" || hasClaude(name));
+// health: ok (connected), problem (failed) or connecting. A missing claude
+// isn't the environment's problem: it is asked about when a Claude tab starts.
 function health(e) {
   if (e.state === "connected") return "ok";
   return e.state === "failed" ? "problem" : "connecting";
@@ -326,7 +311,7 @@ const PLUG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke
 // A tab with a startup message shows ↻.
 // The text a startup message starts with when it is switched on empty.
 const DEFAULT_STARTUP = "You were restarted, and whatever ran in the background (shells, watchers, servers) is gone. Continue the work, if any.";
-const hasStartup = (t) => t.resume === "custom" && t.resumeMessage;
+const hasStartup = (t) => t.startupMessage?.enabled && t.startupMessage.message;
 
 // ---------- the tree ----------
 // An environment holds groups and tabs, a group the same, to any depth, in
@@ -511,7 +496,7 @@ function envNote(e) {
 function tabRow(t, depth, path) {
   const fid = "t:" + t.key;
   const cls = ["trow", "tab", selected === t.key && "active", dead(t) && "dead"].filter(Boolean).join(" ");
-  const mark = hasStartup(t) ? `<span class="mark" title="Startup message: ${esc(t.resumeMessage)}">↻</span>` : "";
+  const mark = hasStartup(t) ? `<span class="mark" title="Startup message: ${esc(t.startupMessage.message)}">↻</span>` : "";
   const name = editing?.fid === fid ? renameBox(fid, t.name, "Tab name") : `<span class="name">${esc(t.name)}</span>${mark}`;
   const where = t.kind === "browser" ? pageAddress(t).replace(/^https?:\/\//, "") : home(t.cwd);
   return `<div class="${cls}" role="treeitem" aria-level="${depth + 1}" aria-selected="${selected === t.key}" tabindex="-1" data-fid="${esc(fid)}" data-kind="tab" data-key="${esc(t.key)}" data-env="${esc(t.env)}" data-node="${esc(t.id)}" data-parent="${esc(t.parent || "")}" data-depth="${depth}" data-path="${esc(path.join("/"))}"
@@ -1059,13 +1044,11 @@ function streamHub() {
     setTimeout(maybeWhatsNew, 0);
     if (!saving) {
       hubSettings = hub.settings;
-      const saved = hub.settings?.page || oldPageSettings();
+      const saved = hub.settings?.page || {};
       page = upgradePage(saved);
       store.set("mux.page", JSON.stringify(page));
       if (!hub.settings?.page || saved.version !== page.version) saveSettings({});
       applyPage();
-      if (page.askCompact && !askingCompact) askCompact();
-      else if (!page.askCompact && askingCompact) { askingCompact = false; $("msgDlg").close(); } // answered in another window
     }
     refresh();
     if ($("setDlg").open && !$("setDlg").contains(document.activeElement?.matches("input, select, textarea") ? document.activeElement : null)) renderSettings();
@@ -1084,13 +1067,13 @@ const typed = (flag) => words($("tArgs").value).includes(flag);
 function splitArgs(args, kind) {
   const rest = [...(args || [])];
   const checked = new Set();
-  for (const f of FLAGS_BY_KIND[kind] || []) {
+  for (const f of flagsOf(kind)) {
     const i = rest.indexOf(f);
     if (i >= 0) { checked.add(f); rest.splice(i, 1); }
   }
   return { checked, rest: rest.join(" ") };
 }
-const dlgFlags = () => FLAGS_BY_KIND[dlg.kind].filter((f) => dlg.checked.has(f) && !typed(f));
+const dlgFlags = () => flagsOf(dlg.kind).filter((f) => dlg.checked.has(f) && !typed(f));
 const dlgArgs = () => [...dlgFlags(), ...words($("tArgs").value)].join(" ");
 
 // urlHost is an address's host, for a browser tab's name.
@@ -1118,7 +1101,7 @@ function renderDlg() {
     $("tFootNote").textContent = claude ? "Same options as your last Claude tab" : browser ? "" : "Opens your default shell";
     $("tOk").textContent = browser ? "Open" : "Start";
   }
-  $("tChecks").innerHTML = FLAGS_BY_KIND[dlg.kind].filter((f) => !typed(f))
+  $("tChecks").innerHTML = flagsOf(dlg.kind).filter((f) => !typed(f))
     .map((f) => `<label><input type="checkbox" data-flag="${esc(f)}" ${dlg.checked.has(f) ? "checked" : ""}>${esc(f)}</label>`).join("");
   $("tArgsSum").hidden = dlg.argsOpen;
   $("tArgsSum").textContent = [...dlgFlags().map((f) => FLAG_SHORT[f]), ...($("tArgs").value.trim() ? [$("tArgs").value.trim()] : [])].join(" · ") || "none";
@@ -1223,8 +1206,8 @@ function openNew(at = {}, kind = page.lastKind || "claude") {
     if (at.env || !e) { say(at.env ? `${at.env} can't start a tab: ${envWord(env(at.env)) || "it isn't connected yet"}.` : "No environment can start a tab yet."); return; }
     where = { env: e.name, parent: "", after: "" };
   }
-  if (kind === "claude" && backendOf(where.env) && !hasAgent(where.env, kind)) {
-    openMissing(where.env, kind, () => openNew(where, kind));
+  if (kind === "claude" && backendOf(where.env) && !hasClaude(where.env)) {
+    openMissing(where.env, () => openNew(where, kind));
     return;
   }
   dlg = { mode: "new", kind, env: where.env, parent: where.parent || "", after: where.after || "", argsOpen: false };
@@ -1259,16 +1242,17 @@ function openTabSettings(key) {
   const t = tab(key);
   if (!t) return;
   const { checked, rest } = splitArgs(t.args, t.kind);
-  const startup = t.resume === "custom";
+  const own = t.startupMessage || { enabled: false, message: "" };
+  const startup = own.enabled;
   dlg = { mode: "edit", kind: t.kind, key, env: t.env, startup, checked, argsOpen: true };
   $("tTitle").textContent = "Tab settings";
   $("tName").value = t.name;
   $("tCwd").value = home(t.cwd);
-  $("tStartup").value = t.resumeMessage || "";
+  $("tStartup").value = own.message;
   $("tArgs").value = rest;
   $("tShell").value = t.shell || "";
   $("tUrl").value = t.url || "";
-  dlg.orig = { cwd: home(t.cwd), startup, message: (t.resumeMessage || "").trim(), args: dlgArgs(), shell: t.shell || "", url: t.url || "" };
+  dlg.orig = { cwd: home(t.cwd), startup, message: own.message.trim(), args: dlgArgs(), shell: t.shell || "", url: t.url || "" };
   $("tMeta").textContent = [crumbOf(t), TAB_KIND_TEXT[t.kind], t.agentSessionId && "session " + t.agentSessionId.slice(0, 8)].filter(Boolean).join(" · ");
   $("tClose").hidden = false;
   $("tFootNote").textContent = "";
@@ -1283,7 +1267,7 @@ $("tabForm").addEventListener("submit", async (e) => {
   const browser = dlg.kind === "browser";
   if (browser && !$("tUrl").value.trim()) { $("tErr").textContent = "Type the address to open."; return; }
   const body = browser ? { url: $("tUrl").value.trim() }
-    : { cwd: $("tCwd").value.trim(), args: dlgArgs(), resume: dlg.startup ? "custom" : "off", resumeMessage: $("tStartup").value, shell: $("tShell").value.trim() };
+    : { cwd: $("tCwd").value.trim(), args: dlgArgs(), startupMessage: { enabled: dlg.startup, message: $("tStartup").value }, shell: $("tShell").value.trim() };
   try {
     if (dlg.mode === "edit") {
       const t = tab(dlg.key);
@@ -1309,7 +1293,7 @@ $("tabForm").addEventListener("submit", async (e) => {
     const name = dlg.env;
     const s = await api(name, "POST", "/api/sessions", { ...body, kind: dlg.kind, name: $("tName").value.trim(), parent: dlg.parent, after: dlg.after });
     const lastTabs = { ...page.lastTabs };
-    if (dlg.kind === "claude") lastTabs.claude = { startup: dlg.startup, message: $("tStartup").value, args: $("tArgs").value.trim(), flags: FLAGS_BY_KIND.claude.filter((f) => dlg.checked.has(f)) };
+    if (dlg.kind === "claude") lastTabs.claude = { startup: dlg.startup, message: $("tStartup").value, args: $("tArgs").value.trim(), flags: FLAGS.filter((f) => dlg.checked.has(f)) };
     setPage({ lastTabs, lastKind: dlg.kind, ...(browser ? { lastUrl: { ...page.lastUrl, [name]: body.url } } : { lastCwd: { ...page.lastCwd, [name]: body.cwd } }) });
     $("tabDlg").close();
     added(name, s);
@@ -1332,7 +1316,7 @@ function added(name, s) {
 async function duplicate(t) {
   const s = await api(t.env, "POST", "/api/sessions", {
     kind: t.kind, name: t.name + " copy", parent: t.parent || "", after: t.id, cwd: t.cwd,
-    args: (t.args || []).join(" "), resume: t.resume || "off", resumeMessage: t.resumeMessage || "", shell: t.shell || "", url: t.url || "",
+    args: (t.args || []).join(" "), startupMessage: t.startupMessage || { enabled: false, message: "" }, shell: t.shell || "", url: t.url || "",
   });
   added(t.env, s);
 }
@@ -1403,12 +1387,10 @@ function renderEnvFacts() {
   const n = tabs.filter((t) => t.env === e.name).length;
   const status = e.state === "connected" ? (e.kind === "local" ? "connected" : `connected · ${e.latency || "<1"} ms`)
     : e.state === "failed" ? `disconnected: ${e.error}` : e.step ? e.step + "…" : "connecting…";
-  const agent = (kind) => {
-    const a = backendOf(e.name)?.agents?.[kind];
-    if (!backendOf(e.name)) return "";
-    return a?.path ? `<span class="mono">${esc((a.version || "").replace(/\s*\(.*\)$/, ""))} ${esc(home(a.path))}</span>` : "not installed";
-  };
-  const facts = [["Status", esc(status)], ["Platform", esc((e.platform || "").replace("-", "/"))], ["Claude", agent("claude")], ["Tabs", String(n)]];
+  const c = backendOf(e.name)?.claude;
+  const claude = !backendOf(e.name) ? ""
+    : c?.path ? `<span class="mono">${esc((c.version || "").replace(/\s*\(.*\)$/, ""))} ${esc(home(c.path))}</span>` : "not installed";
+  const facts = [["Status", esc(status)], ["Platform", esc((e.platform || "").replace("-", "/"))], ["Claude", claude], ["Tabs", String(n)]];
   $("eFacts").innerHTML = facts.filter(([, v]) => v).map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
 }
 $("eFacts").addEventListener("click", (e) => {
@@ -1449,11 +1431,12 @@ async function envAct(what, name) {
   if (what === "settings") openEnvSettings(name);
 }
 
-// openMissing asks to install an agent an environment hasn't got, the first
-// time a tab of it starts there, and goes on to New tab (next) once it is.
-function openMissing(name, kind, next) {
-  const label = TAB_KIND_TEXT[kind];
-  const installer = backendOf(name)?.agents?.[kind]?.installer || "";
+// openMissing asks to install claude where an environment hasn't got it,
+// the first time a Claude tab starts there, and goes on to New tab (next)
+// once it is.
+function openMissing(name, next) {
+  const label = TAB_KIND_TEXT.claude;
+  const installer = backendOf(name)?.claude?.installer || "";
   $("iTitle").textContent = `${label} isn't installed on ${name}`;
   const e = env(name);
   $("iMeta").textContent = [e?.kind === "local" ? KIND_TEXT.local : `${KIND_TEXT[e?.kind] || e?.kind} ${e?.target || name}`, (e?.platform || "").replace("-", "/")].filter(Boolean).join(" · ");
@@ -1469,9 +1452,9 @@ function openMissing(name, kind, next) {
   const done = () => { $("installDlg").close(); next(); };
   $("iCheck").onclick = async () => {
     try {
-      const a = await api(name, "POST", `/api/agents/${kind}/check`);
-      if (a?.path) done();
-      else $("iState").textContent = `Still no ${kind} on ${name}.`;
+      const c = await api(name, "POST", "/api/claude/check");
+      if (c?.path) done();
+      else $("iState").textContent = `Still no claude on ${name}.`;
     } catch (err) {
       $("iState").textContent = err.message;
     }
@@ -1487,7 +1470,7 @@ function openMissing(name, kind, next) {
     let result = { error: "the connection to the installer broke" };
     try {
       // The installer's output comes as JSON lines while it runs.
-      await streamLines(`/env/${encodeURIComponent(name)}/api/agents/${kind}/install`, (msg) => {
+      await streamLines(`/env/${encodeURIComponent(name)}/api/claude/install`, (msg) => {
         if (msg.out === undefined) { result = msg; return; }
         const out = $("iOut");
         // eslint-disable-next-line no-control-regex -- the terminal escapes are what it strips
@@ -1498,8 +1481,8 @@ function openMissing(name, kind, next) {
       result = { error: err.message };
     }
     clearInterval(timer);
-    if (result.done && hasAgent(name, kind)) { done(); return; }
-    $("iState").textContent = `The installer failed after ${Math.round((Date.now() - started) / 1000)} s: ${result.error || `no ${kind} found afterwards`}`;
+    if (result.done && hasClaude(name)) { done(); return; }
+    $("iState").textContent = `The installer failed after ${Math.round((Date.now() - started) / 1000)} s: ${result.error || "no claude found afterwards"}`;
     $("iRun").disabled = false;
     $("iCheck").hidden = false;
   };
@@ -2319,17 +2302,6 @@ async function act(what, target) {
 function newWindow() {
   if (window.cmuxNewWindow) window.cmuxNewWindow();
   else window.open(location.href, "_blank");
-}
-
-// askCompact offers the compact tab rows once to a page that was on Detailed
-// when they became the default; closing the question keeps Detailed.
-let askingCompact = false;
-async function askCompact() {
-  askingCompact = true;
-  const yes = await sure("Compact tab rows", "Compact is now the recommended layout: each tab takes one row, with only its name. Switch to it? You can change this at any time in Settings › Appearance.", "Switch to Compact", "Keep Detailed");
-  if (!askingCompact) return;
-  askingCompact = false;
-  setPage({ askCompact: undefined, ...(yes ? { tabRows: "one" } : {}) });
 }
 
 // sure and say stand in for confirm and alert, which the app's own window
