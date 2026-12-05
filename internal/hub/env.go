@@ -82,8 +82,8 @@ type EnvView struct {
 // Env is one environment: a backend the hub runs as its child and talks to
 // over the child's stdin and stdout. A backend that stops is started again.
 type Env struct {
-	prepare  func(step func(string)) ([]string, string, error) // installs the backend if needed; the command that runs it and the platform
-	global   func() backend.StartupMessage                     // the global startup message now
+	prepare  func(ctx context.Context, step func(string)) ([]string, string, error) // installs the backend if needed; the command that runs it and the platform
+	global   func() backend.StartupMessage                                          // the global startup message now
 	onChange func()
 
 	mu        sync.Mutex
@@ -100,15 +100,18 @@ type Env struct {
 
 	pushing sync.Mutex // one pushGlobal at a time
 
-	quit chan struct{} // closed by Close
-	done chan struct{} // closed when Supervise returns
+	// quit ends with Close: Supervise stops, and so does a prepare in
+	// progress (an ssh probe, a copy, a download).
+	quit   context.Context
+	cancel context.CancelFunc
+	done   chan struct{} // closed when Supervise returns
 
 	proxy *httputil.ReverseProxy
 }
 
-func newEnv(cfg EnvConfig, prepare func(step func(string)) ([]string, string, error), global func() backend.StartupMessage, onChange func()) *Env {
-	e := &Env{cfg: cfg, prepare: prepare, global: global, onChange: onChange, state: StateConnecting,
-		quit: make(chan struct{}), done: make(chan struct{})}
+func newEnv(cfg EnvConfig, prepare func(context.Context, func(string)) ([]string, string, error), global func() backend.StartupMessage, onChange func()) *Env {
+	e := &Env{cfg: cfg, prepare: prepare, global: global, onChange: onChange, state: StateConnecting, done: make(chan struct{})}
+	e.quit, e.cancel = context.WithCancel(context.Background())
 	e.proxy = &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.Out.URL.Scheme, r.Out.URL.Host = "http", "backend"
@@ -223,10 +226,8 @@ func (e *Env) Supervise() {
 		if time.Since(started) > time.Minute {
 			pause = time.Second
 		}
-		select {
-		case <-e.quit:
+		if e.quit.Err() != nil {
 			return
-		default:
 		}
 		e.mu.Lock()
 		again := e.reconnect
@@ -238,7 +239,7 @@ func (e *Env) Supervise() {
 		e.setState(StateFailed, err.Error())
 		fmt.Fprintf(os.Stderr, "env %s: %v; trying again in %s\n", e.Config().Name, err, pause)
 		select {
-		case <-e.quit:
+		case <-e.quit.Done():
 			return
 		case <-time.After(pause):
 		}
@@ -250,16 +251,14 @@ func (e *Env) Supervise() {
 // reason: its last line on stderr, if it left one.
 func (e *Env) run() error {
 	e.setState(StateConnecting, "")
-	argv, plat, err := e.prepare(e.setStep)
+	argv, plat, err := e.prepare(e.quit, e.setStep)
 	if err != nil {
 		return err
 	}
 	// Closed while it prepared (an ssh probe, a copy): don't start a backend
 	// that would resume the tabs of an environment that is going away.
-	select {
-	case <-e.quit:
+	if e.quit.Err() != nil {
 		return errors.New("closed")
-	default:
 	}
 	e.setStep("starting the backend")
 	e.mu.Lock()
@@ -276,6 +275,9 @@ func (e *Env) run() error {
 	}
 	stderr := &lastLine{prefix: "env " + e.Config().Name + ": "}
 	cmd.Stderr = stderr
+	// Something the backend started, an ssh master connection for one, may
+	// hold its stderr open: Wait doesn't wait for that past a few seconds.
+	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -291,10 +293,8 @@ func (e *Env) run() error {
 	e.session, e.cmd = session, cmd
 	e.mu.Unlock()
 	// A Close that looked before the session was set didn't close it.
-	select {
-	case <-e.quit:
+	if e.quit.Err() != nil {
 		_ = session.Close()
-	default:
 	}
 	go func() {
 		// Connected once the backend answers; over SSH that can take a while.
@@ -412,9 +412,10 @@ func (e *Env) readState(client *http.Client) error {
 
 // Close ends the backend the way a quitting hub does: it closes the pipe, so
 // the backend hangs up its sessions, keeping its tabs, and exits. It waits
-// for that, and kills a backend that takes longer than a minute.
+// for that, and kills a backend that takes longer than a minute. A prepare
+// in progress is stopped.
 func (e *Env) Close() {
-	close(e.quit)
+	e.cancel()
 	e.mu.Lock()
 	session := e.session
 	e.mu.Unlock()

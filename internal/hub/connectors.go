@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/askolesov/claude-mux/internal/sysproc"
 )
@@ -107,8 +109,11 @@ func (c Connectors) Targets(kind Kind) []string {
 	return names
 }
 
-func run(argv []string, stdin io.Reader) ([]byte, error) {
-	cmd := sysproc.Hide(exec.Command(argv[0], argv[1:]...))
+// run runs a command to its end, or until ctx ends, and returns its output;
+// its error is the last of its stderr, if it said anything.
+func run(ctx context.Context, argv []string, stdin io.Reader) ([]byte, error) {
+	cmd := sysproc.Hide(exec.CommandContext(ctx, argv[0], argv[1:]...))
+	cmd.WaitDelay = 5 * time.Second // an ssh master connection it started may keep its output open
 	cmd.Stdin = stdin
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -124,14 +129,15 @@ func run(argv []string, stdin io.Reader) ([]byte, error) {
 // Prepare installs the backend in an environment if the right build isn't
 // there yet, under ~/.claude-mux/bin/<version>/, and returns the command that
 // runs it, with args (which must need no quoting), and the environment's
-// platform. step says what it is doing, for the page.
-func (c Connectors) Prepare(cfg EnvConfig, b Backends, args []string, step func(string)) (argv []string, plat string, err error) {
+// platform. step says what it is doing, for the page. It stops when ctx
+// ends.
+func (c Connectors) Prepare(ctx context.Context, cfg EnvConfig, b Backends, args []string, step func(string)) (argv []string, plat string, err error) {
 	shell, err := c.shell(cfg)
 	if err != nil {
 		return nil, "", err
 	}
 	step("checking the platform")
-	uname, err := run(shell("uname -sm"), nil)
+	uname, err := run(ctx, shell("uname -sm"), nil)
 	if err != nil {
 		return nil, "", fmt.Errorf("%s %s: %w", cfg.Kind, cfg.Target, err)
 	}
@@ -139,13 +145,13 @@ func (c Connectors) Prepare(cfg EnvConfig, b Backends, args []string, step func(
 	if err != nil {
 		return nil, "", err
 	}
-	file, ver, err := b.Build(p, step)
+	file, ver, err := b.Build(ctx, p, step)
 	if err != nil {
 		return nil, "", err
 	}
 	dir := "$HOME/.claude-mux/bin/" + ver
 	bin := dir + "/claude-mux-backend"
-	if _, err := run(shell("test -x "+bin), nil); err != nil {
+	if _, err := run(ctx, shell("test -x "+bin), nil); err != nil {
 		f, err := os.Open(file)
 		if err != nil {
 			return nil, "", err
@@ -161,7 +167,7 @@ func (c Connectors) Prepare(cfg EnvConfig, b Backends, args []string, step func(
 		// Install, then remove the versions nothing uses anymore.
 		install := fmt.Sprintf("mkdir -p %s && cat > %s.tmp && chmod +x %s.tmp && mv %s.tmp %s && "+
 			"find $HOME/.claude-mux/bin -mindepth 1 -maxdepth 1 ! -name %s -exec rm -rf {} +", dir, bin, bin, bin, bin, ver)
-		if _, err := run(shell(install), copying); err != nil {
+		if _, err := run(ctx, shell(install), copying); err != nil {
 			return nil, "", fmt.Errorf("installing the backend in %s: %w", cfg.Target, err)
 		}
 	}
