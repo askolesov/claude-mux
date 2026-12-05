@@ -12,7 +12,7 @@ const MOD = isMac ? "⌘" : "Ctrl+";
 // "<environment>/<id>".
 let envs = [];                   // [{name, kind, target, state, platform, latency, step, error, backend: {claude, sessions, groups, defaultCwd}}]
 let update = null;               // what the hub knows about updates
-let hubSettings = null;          // {checkUpdates, everyDays, page}
+let hubSettings = null;          // {checkUpdates, everyDays, channel, startupMessage, page}
 let hubVersion = "", hubPlatform = "", hubStateDir = "";
 let hubKinds = [];               // the kinds of environment this machine can add
 let tabs = [];                   // every environment's tabs in sidebar order: {...session, env, key}
@@ -799,8 +799,8 @@ function dropTerm(key) {
 // ---------- browser tabs ----------
 // A browser tab's page is a frame on the hub's proxy for its origin
 // (internal/hub/browse.go), which reaches the address from the tab's
-// environment. The frame is another origin: the agent the proxy adds to
-// each page tells this window where it is and does back, forward, reload
+// environment. The frame is another origin: the page script the proxy adds
+// to each page tells this window where it is and does back, forward, reload
 // and stop for it (page-agent.js). A frame stays loaded while another tab
 // is shown, as a terminal stays connected.
 function ensureView(key) {
@@ -1862,7 +1862,8 @@ $("settings").title = `Settings (${MOD},)`;
 
 // ---------- the sidebar ----------
 $("new2").onclick = () => openNew();
-// + opens a small menu of the kinds; ⌥N makes the last kind without it.
+// + opens a small menu of the kinds; without it, ⌘T makes the last kind
+// and ⌥N, ⌥T, ⌥B a Claude, terminal or browser tab.
 $("newTab").onclick = () => {
   const r = $("newTab").getBoundingClientRect();
   openMenu({ x: Math.max(8, r.right - 117), y: r.bottom + 4 }, { kind: "plus" });

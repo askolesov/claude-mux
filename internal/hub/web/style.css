@@ -48,8 +48,6 @@ svg { flex: none; }
 .icon-btn.small { width: 24px; height: 24px; border-radius: 5px; }
 .icon-btn:hover:not(:disabled) { background: var(--sel); color: var(--text); }
 .icon-btn:disabled { opacity: .5; cursor: default; }
-.icon-btn.spin svg { animation: spin 1s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
 .link { border: 0; padding: 0; background: transparent; color: var(--accent-text); cursor: pointer; font-size: inherit; }
 .link:hover { text-decoration: underline; }
 .btn {
@@ -353,7 +351,6 @@ dialog pre { margin: 0; font: 11.5px/1.4 var(--mono); background: var(--term); b
 .srow.ver { gap: 8px; min-height: 40px; }
 .srow.ver > :first-child { flex: none; }
 .srow.ver .fill { flex: 1; }
-.srow .switchbtn { padding: 0; border: 0; background: transparent; display: flex; }
 .srow select, .srow .num {
   height: 28px; padding: 0 8px; border: 1px solid var(--in-line); border-radius: 6px; background: var(--bg); font-size: 12px;
 }
