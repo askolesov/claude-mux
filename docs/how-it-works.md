@@ -11,14 +11,17 @@ the window down to a claude process, then covers each part in turn.
 3. [Connecting an environment](#connecting-an-environment)
 4. [Tabs: the backend](#tabs-the-backend)
 5. [Status from hooks](#status-from-hooks)
-6. [Stopping, restarting, resuming](#stopping-restarting-resuming)
-7. [The page](#the-page)
-8. [The window](#the-window)
-9. [Updates](#updates)
-10. [Files and locks](#files-and-locks)
-11. [Security](#security)
-12. [Building and releasing](#building-and-releasing)
-13. [Limits](#limits)
+6. [Terminal tabs, and claude typed in one](#terminal-tabs-and-claude-typed-in-one)
+7. [Tabs from inside a tab](#tabs-from-inside-a-tab)
+8. [Browser tabs](#browser-tabs)
+9. [Stopping, restarting, resuming](#stopping-restarting-resuming)
+10. [The page](#the-page)
+11. [The window](#the-window)
+12. [Updates](#updates)
+13. [Files and locks](#files-and-locks)
+14. [Security](#security)
+15. [Building and releasing](#building-and-releasing)
+16. [Limits](#limits)
 
 ## The pieces
 
@@ -37,8 +40,8 @@ it opens the page in the browser instead.
 cmd/hub/              main, the window (webview), Mac menus, notifications, Dock badge
 cmd/backend/          main, and `claude-mux-backend hook`
 internal/hub/         environments, connectors, backend install, routing, updater, hub.json
-internal/hub/web/     the page: index.html, style.css, app.js, vendor/ (xterm.js, fonts)
-internal/backend/     tabs (Manager, Session), ptys, hooks, resume messages, the API
+internal/hub/web/     the page: index.html, style.css, app.js, page-agent.js, vendor/ (xterm.js, fonts)
+internal/backend/     tabs (Manager, Session), ptys, hooks, startup messages, the API
 internal/stream/      state streams (server-sent events, a WebSocket) and JSON-line progress
 internal/migrate/     the state files: versioned upgrade steps
 internal/fsutil/      writing a file whole or not at all: state files, backends, updates
@@ -76,8 +79,8 @@ which runs the backend on the other side:
 
 | Kind | The hub runs |
 |---|---|
-| `local` | `~/.claude-mux/bin/<version>/claude-mux-backend -state … -cwd … -global … -resume …` |
-| `ssh` | `ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 <host> 'exec $HOME/.claude-mux/bin/<version>/claude-mux-backend -global … -resume …'` |
+| `local` | `~/.claude-mux/bin/<version>/claude-mux-backend -state … -cwd … -global …` |
+| `ssh` | `ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -- <host> 'exec $HOME/.claude-mux/bin/<version>/claude-mux-backend -global …'` |
 | `docker` | `docker exec -i <container> sh -c 'exec …'` |
 | `wsl` | `wsl.exe -d <distro> --exec sh -c 'exec …'` |
 
@@ -91,7 +94,7 @@ the yamux session as its listener. Each HTTP request, server-sent event
 stream and terminal WebSocket is a stream of its own. A ping on the
 session every 15 s gives the latency shown in the page.
 
-The hub routes `/env/<name>/<path>` to that environment's backend with a
+The hub routes `/env/<id>/<path>` to that environment's backend with a
 reverse proxy whose dialer opens a yamux stream (`Env.ServeHTTP`). The
 backend never learns where it is mounted: it serves `/api/...` from its
 root.
@@ -120,21 +123,25 @@ The hub's own API is `/hub/...`:
 | `GET /hub/ws` | WebSocket: version, platform, the kinds of environment this machine can add, the state directory, environments with each backend's state, update state, settings, on every change |
 | `GET /hub/info` | the version: a second start asks it whether a hub runs here |
 | `GET /hub/targets/:kind` | what can be added: hosts from `~/.ssh/config`, running containers, WSL distros |
-| `POST /hub/environments`, `PUT /hub/environments/:name`, `DELETE /hub/environments/:name` | add, rename (not local), remove |
-| `PUT /hub/environments/order` | reorder (local included) |
-| `POST /hub/environments/:name/reconnect` | start that backend again |
-| `PUT /hub/settings` | every hub setting at once (the page's own, too) |
-| `POST /hub/update/check`, `/apply` | updates; apply streams its progress as JSON lines |
+| `POST /hub/environments`, `PUT /hub/environments/:id`, `DELETE /hub/environments/:id` | add, rename (not local), remove |
+| `PUT /hub/environments/order` | reorder (local included): `{"ids": […]}` |
+| `POST /hub/environments/:id/reconnect` | start that backend again |
+| `PUT /hub/settings` | the hub settings the body names, the others kept (the page's own, `page`, are replaced whole) |
+| `POST /hub/update/check` | look for updates now |
+| `POST /hub/update/install` | `{version}`: restart on a release of the channel, newer or older, or a kept version, streaming its progress as JSON lines |
+| `POST /hub/update/seen` | What's new was shown, so no other window shows it |
+| `POST /hub/browse` | `{env, url}` (`env` the environment's id): the address a browser tab's frame shows, on the page proxy for that origin |
 | `POST /hub/pick-folder` | the system's folder picker on this machine, for the local New tab |
 | `POST /hub/open-log` | opens `hub.log` |
 
-And a backend's, under `/env/<name>`:
+And a backend's, under `/env/<id>`:
 
 | Route | Does |
 |---|---|
 | `GET /api/state`, `GET /api/events` | the tabs, claude's path and version, the default directory; SSE on every change, which the hub follows |
 | `POST /api/sessions` | new tab |
-| `PUT /api/sessions/:id` | Tab settings: directory, args, startup message |
+| `PUT /api/sessions/:id` | Tab settings: directory, args, startup message; a terminal's shell; a browser tab's address |
+| `PUT /api/sessions/:id/name` | rename a tab (a Claude tab's through `/rename`, see Names) |
 | `PUT /api/global-message` | the global startup message, from the hub on every change |
 | `POST /api/groups`, `PUT /api/groups/:id`, `DELETE /api/groups/:id` | new group, rename, delete (its contents move up) |
 | `PUT /api/nodes/:id/place` | move a tab or a group: `{parent, before \| after}` |
@@ -142,7 +149,12 @@ And a backend's, under `/env/<name>`:
 | `GET /api/sessions/:id/term` | the terminal, a WebSocket |
 | `POST /api/sessions/:id/files` | a file dropped or pasted into the tab, as JSON with base64 data; answers its path |
 | `GET /api/dirs?prefix=` | the directories a typed path could go on to, for New tab |
-| `POST /api/claude/check`, `/api/claude/install` | look for claude again; run the official installer, streaming its output |
+| `POST /api/claude/check`, `/install` | look for claude again; run the official installer, streaming its output |
+| `GET /api/dial?addr=host:port` | 101, then the stream carries a TCP connection to that address as the environment sees it (browser tabs) |
+
+The hook port, on the backend's loopback (see Status from hooks), serves
+`POST /hook/:token/:id`, a hook's event, and the tab commands under
+`/cli/:token/` (see Tabs from inside a tab).
 
 ## Connecting an environment
 
@@ -186,9 +198,8 @@ backend:
    there, the hub pipes the file through the same connection, `cat > ….tmp
    && chmod +x && mv`, then removes every other version under `bin/`. The
    environment needs no internet for this.
-4. The start command: `exec <bin> -global <base64url> -resume <base64url>`:
-   the global startup message, and the resume default from before v0.7,
-   for upgrading an old `backend.json` (see Files).
+4. The start command: `exec <bin> -global <base64url>`: the global
+   startup message, `{enabled, message}` as JSON.
 
 The local backend is installed the same way, into this machine's
 `~/.claude-mux/bin/<version>/`. It is always a fresh file renamed into
@@ -225,11 +236,16 @@ A group is `{id, name, parent, order}`. A tab is a `Session`
 | Field | |
 |---|---|
 | `id` | 8 hex characters, the tab's key |
+| `kind` | `claude`, `terminal` or `browser` |
 | `name` | follows claude's own name for the session |
 | `parent`, `order` | where it sits in the tree |
-| `cwd`, `args` | where claude starts, and its extra arguments |
-| `claudeSessionId` | the conversation the tab continues, from its hooks |
-| `resume`, `resumeMessage` | its startup message: `custom` sends it, `off` doesn't (the text stays) |
+| `cwd`, `args` | where the tab starts, and claude's extra arguments |
+| `agentSessionId` | the conversation the tab continues, from its hooks |
+| `startupMessage` | its own startup message, `{enabled, message}`: off keeps the text |
+| `shell` | a terminal's command, empty for the login shell |
+| `url` | a browser tab's address |
+
+Every field is written, empty ones too.
 
 And what lives only in memory: the status and since when, unseen, the git
 branch of `cwd`, the pty process, and the last 1 MB of output. The output
@@ -239,18 +255,20 @@ page loses nothing on screen.
 Starting a tab runs:
 
 ```
-claude [--resume <claudeSessionId>] --settings ~/.claude-mux/backend-hooks.json --name <name> <args…> [-- "<startup prompt>"]
+claude [--resume <agentSessionId>] --settings ~/.claude-mux/backend-hooks.json --name <name> --plugin-dir ~/.claude-mux/plugin <args…> [-- "<startup prompt>"]
 ```
 
 in a pty (creack/pty; ConPTY through go-pty on Windows), 120×40 until the
 page says its size. `--resume` is added only when claude has a transcript
 for that session (`~/.claude/projects/*/<id>.jsonl`). A tab where nothing
 was said yet starts fresh. The child's environment gets `CLAUDE_MUX_ID`,
-`CLAUDE_MUX_HOOK`, `TERM=xterm-256color`, `COLORTERM=truecolor` and
-`FORCE_HYPERLINK=1`. It loses the variables a running Claude Code sets for
-its own children (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, …), so a backend
-started from inside a claude session doesn't make its claudes take
-themselves for subagents.
+`CLAUDE_MUX_HOOK`, `CLAUDE_MUX_HOOKS`, `CLAUDE_MUX_BIN`, `CLAUDE_MUX_PLUGIN`
+(see Tabs from inside a tab), `TERM=xterm-256color`, `COLORTERM=truecolor`
+and `FORCE_HYPERLINK=1`. It loses the variables a running Claude Code sets
+for its own children (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, …), so a
+backend started from inside a claude session doesn't make its claudes take
+themselves for subagents; and a backend started from a claude-mux tab drops
+that tab's `CLAUDE_MUX_*`, so each tab gets only its own.
 
 Three loops keep the tabs current:
 
@@ -299,14 +317,128 @@ stateDiagram-v2
 
 Reaching ready, needs you or exited marks the tab unseen until the page
 shows it. The hook payload's `session_id` is kept as the tab's
-`claudeSessionId`: that is how a tab knows which conversation to resume,
+`agentSessionId`: that is how a tab knows which conversation to resume,
 including after `/clear` starts a new one.
 
-The page shows each status as a dot: blue working, green ready, hollow
-exited or stopped. A ring means "look at me": amber needs you, green
-finished unseen. `stopped` is a tab the backend
+The page shows each status as the glyph's colour: blue working, green
+ready, dim grey exited or stopped. A halo means "look at me": amber needs
+you, green finished unseen. `stopped` is a tab the backend
 loaded from `backend.json` but couldn't start yet, usually because claude
 isn't installed.
+
+## Terminal tabs, and claude typed in one
+
+A tab has a kind: `claude`, `terminal` or `browser`. A terminal tab runs
+your login shell (PowerShell on Windows), or the command in its Tab
+settings' Shell, run by it. It has no hooks: every second
+`checkTerminals` (`terminal.go`) reads the pty's foreground process group.
+The shell itself is idle; anything else is working; a command that
+finished while the tab wasn't shown makes it unseen (not in the shell's
+first 3 s, when the profile's commands run). At the prompt it also reads
+the shell's folder, so a new shell starts there. On native Windows a pseudo
+console doesn't tell its foreground, so none of this works there: a
+terminal tab stays idle whatever runs in it, a claude typed in it shows
+only through its hooks, and a new shell starts in the tab's directory.
+
+When the foreground is a claude (the native binary or the npm package's
+`cli.js`), the tab shows Claude's glyph and states until the shell is back
+(`inshell.go`). claude-mux didn't start it and changes nothing about how
+the shell or claude start: no wrapper on the PATH, no startup files. Best
+effort:
+
+- Every terminal's environment has the tab's `CLAUDE_MUX_ID`,
+  `CLAUDE_MUX_HOOK` and the hooks file as `CLAUDE_MUX_HOOKS`. A claude
+  started with `--settings "$CLAUDE_MUX_HOOKS"` (in PowerShell
+  `$env:CLAUDE_MUX_HOOKS`; by hand, or an alias of the user's) sends the
+  tab its hooks: Claude's statuses, its session id,
+  `/rename`, and its name back from `claude agents`.
+- Without hooks the tab is working while claude prints and ready after
+  2 s of quiet.
+
+## Tabs from inside a tab
+
+`claude-mux-backend tab …` (`tabcmd.go`) manages the tabs of the
+environment it runs in: `list`, `new` (Claude, terminal or browser; next to
+the tab it runs in unless `--group` or `--top`), `close`, `rename`, `send`
+(types text, then Enter on its own) and `screen` (the last lines the tab
+printed, escapes taken out). A tab is named by its id, by its name when
+only one tab has it, or `self`; flags may come before or after it.
+
+- It reaches its own backend through the hook port: every tab's
+  environment has `CLAUDE_MUX_HOOK` (loopback, the token that is new on
+  every start, the tab's id) and `CLAUDE_MUX_BIN`, the backend's path. The
+  port serves the commands under `/cli/<token>/` (`cli.go`). So it works
+  the same on this machine, an SSH host or in a container, and only for
+  that environment's tabs: there is no way from one environment into
+  another.
+- Every Claude tab starts with `--plugin-dir <state>/plugin`, a plugin
+  named `mux` written on each backend start (`plugin.go`), loaded for that
+  session only. Its one skill, `tabs`, describes the commands; a skill
+  loads only when a request needs it. A claude typed in a terminal tab gets
+  the path as `CLAUDE_MUX_PLUGIN`, for `claude --plugin-dir
+  "$CLAUDE_MUX_PLUGIN"`.
+
+## Browser tabs
+
+A browser tab is a node with an address and no process. The page shows it
+in a frame, and the address is opened **from the tab's environment**, so
+`localhost` in an SSH or Docker environment is that machine's
+(`internal/hub/browse.go`):
+
+```mermaid
+sequenceDiagram
+    participant F as frame (127.0.0.1:54321)
+    participant P as page proxy (hub)
+    participant B as backend (over ssh)
+    participant S as dev server (localhost:3000 there)
+    F->>P: GET /app
+    P->>B: new yamux stream, GET /api/dial?addr=localhost:3000
+    B->>S: TCP connect
+    B-->>P: 101, then the connection's bytes
+    P->>S: GET /app (Host: localhost:3000)
+    S-->>F: the page, with the agent added
+```
+
+- The hub serves every page origin (scheme, host, port) an environment's
+  tabs open on a loopback port of its own, so the page keeps an origin of
+  its own: absolute paths, cookies and WebSockets (a dev server's hot
+  reload) work as on the real address. https addresses are fetched over
+  TLS, checked as usual. A proxy that no tab is at any more stops after 10
+  minutes without a request.
+- The proxy sends the real `Host` (dev servers check it), refuses any
+  other `Host` than its own address (DNS rebinding), drops
+  `X-Frame-Options` and `Content-Security-Policy` (the tab is a frame,
+  and the policy would block the agent), and brings redirects to the real
+  origin back to itself.
+- Cookies don't keep to a port, so the browser sends every proxy all of
+  127.0.0.1's. Each proxy gives the cookies its site sets a prefix of its
+  own, made from the environment's id and the real origin, and drops their
+  `Domain`, `Secure` and `SameSite=None`; it sends the site only the
+  cookies with its prefix, without it, and the agent does the same for
+  `document.cookie`. So a login stays with its site, and outlives the
+  proxy's port, a restart of the hub and a rename of the environment.
+  Cookies a site set before claude-mux prefixed them need one more
+  sign-in.
+- Since every proxy is one site to the browser, a request from another
+  origin that changes something (not a GET or HEAD, or a WebSocket) is
+  refused with 403. That includes `Origin: null`, and a sign-in that posts
+  a form from one proxied site to another.
+- HTML gets `page-agent.js` first in its head. The frame is another
+  origin, which the window can't look into: the agent posts the page's
+  address, title and loading state to the window, does back, forward,
+  reload and stop for it, and hands on claude-mux's keys (⌘K, ⌘R, ⌥N…)
+  pressed while the page has the focus. The window takes messages only
+  from its own frames, acts only on the keys on its list (`PAGE_KEYS`),
+  and only from the selected tab's frame while it has the focus. ⌘W
+  pressed in a page does nothing: click the sidebar first.
+- The address line shows the real address, and only an address on the
+  proxy's own origin counts: a page can't put another origin in the
+  address line (or in Copy address and Open in default browser). Typing
+  one and pressing Enter makes it the tab's address. A page that loads
+  again by itself while another tab is shown (a dev server reloaded it)
+  gets the green halo.
+- Open in default browser opens the real address for this machine, and
+  the proxy's for another environment, which works while claude-mux runs.
 
 ## Stopping, restarting, resuming
 
@@ -332,21 +464,28 @@ is gone, and it doesn't know. A startup message tells it, or restarts the
 watcher, as the first prompt after `--`. There are two, and a tab gets
 both, the global one first, a blank line between (`startupPrompt`):
 
-- The global one, for every tab, is in Settings › Tabs, off unless set.
+- The global one, for every tab, is in Settings › General › Tabs, off
+  unless set.
   The hub keeps it in `hub.json` and gives it to a backend at launch
   (`-global`) and on every change (`PUT /api/global-message`).
 - A tab's own is set in New tab and Tab settings. New tab repeats the last
   tab's.
+- Each is up to 4000 characters: they travel in command lines.
 - Neither is sent on a tab's first start, only when a conversation is
   resumed.
 - Before v0.7 the hub kept one default for every tab. A tab that followed
   it got it as its own on upgrade, so the global message starts empty.
 
 **Names.** A tab gets its name in New tab (the folder's, if left empty),
-and claude gets it with `--name`. After that the name is claude's:
-`/rename` typed in the tab is the only way to change it, and the backend
-follows it from `claude agents --json`. Groups and environments rename in
-the sidebar.
+and claude gets it with `--name`. After that the name is claude's: the
+backend follows it from `claude agents --json`, so `/rename` typed in the
+tab renames it. A rename from the page (`PUT /api/sessions/:id/name`)
+shows at once and is typed into the tab as `/rename <name>` once claude is
+ready for a prompt (`rename.go`). A terminal's and a browser tab's names
+are claude-mux's own. Groups and environments rename in the sidebar. A
+name is one line. An environment's name is only its label, and needn't be
+unique: everything is keyed by its id, so renaming it leaves its tabs,
+terminals, folded groups and browser logins as they are.
 
 ## The page
 
@@ -388,12 +527,13 @@ JetBrains Mono are in `vendor/`, so the page needs no internet.
   are kept by the hub in `hub.json` as `settings.page`, so the app's
   window and a browser share them. They have a `version` and upgrade steps
   of their own (`PAGE_STEPS` in `app.js`). A copy in `localStorage` paints
-  the first frame. Folded groups, the sidebar width and the last directory per
-  environment stay per browser.
+  the first frame. The last directory and address New tab offers are kept
+  there too, by environment id (`lastCwd`, `lastUrl`). Folded groups and
+  the sidebar width stay per browser.
 - The sidebar is an ARIA tree. Rows are `treeitem`s with `aria-level`, and
   containers have `aria-expanded`. The keys are ↑↓←→, Enter, Home/End, F2
-  to rename a group or an environment, ⌫ to delete a group, the Menu key or
-  ⇧F10 for the row's menu, and type-ahead. Drag-and-drop works out the
+  to rename a row (a tab, a group, an environment but local), ⌫ to delete
+  a group, the Menu key or ⇧F10 for the row's menu, and type-ahead. Drag-and-drop works out the
   target depth from the pointer's x.
 - New tab, Tab settings, Settings and Environment settings are one family
   of 440 px modals. New tab's directory completes from the environment's
@@ -402,6 +542,8 @@ JetBrains Mono are in `vendor/`, so the page needs no internet.
   zenity / kdialog).
 - When `/hub/ws` reports a different hub version (after an update),
   the page reloads.
+- The page has a Content Security Policy (`index.html`): its own scripts
+  only, frames only from loopback.
 - The app's window is a bare web view, which answers `confirm()` and
   `alert()` without showing anything. The page uses its own dialogs
   everywhere.
@@ -434,8 +576,9 @@ WebView2 on Windows, WebKitGTK on Linux.
   menu a web view takes no ⌘C or ⌘V), and `badge` sets the Dock count
   through the `cmuxBadge` binding.
 - **Links** clicked in a terminal go to the hub through the `cmuxOpen`
-  binding, which opens http and https links in the default browser: the
-  web view opens no windows of its own. Tabs start claude with
+  binding, which opens http and https links with a host in the default
+  browser, and nothing else: the web view opens no windows of its own. In
+  a browser the page opens the same links itself. Tabs start claude with
   `FORCE_HYPERLINK=1`, so it marks its links as terminal hyperlinks (OSC
   8): a link claude breaks over two lines is still one link.
 - **Started from Finder or Explorer** (no `TERM`), the hub logs to
@@ -445,20 +588,36 @@ WebView2 on Windows, WebKitGTK on Linux.
 - **A second start** with the same state directory finds `hub.lock` held,
   reads the running hub's address from it, and opens a window onto that
   hub. With `-headless` it says it's already running and exits.
+- **A hub that can't start** (its port taken by something that isn't this
+  state directory's hub, a state file it refuses) says why and exits;
+  started from Finder or Explorer, in a dialog (`alert.go`).
 
 ## Updates
 
-`internal/hub/update.go`. A release hub asks the GitHub API for the latest
-release:
+`internal/hub/update.go`, `channels.go`. A release hub asks the GitHub API
+for the list of releases:
 
 - when it starts, then every hour, if checks are on (Settings › Updates)
-  and the last one was more than "every N days" ago
+  and the last one was more than a day (Daily) or a week (Weekly) ago
 - on Check now
 
-A newer one shows in the sidebar and in Settings › Updates, with one
-notification per version. Development builds never check.
+**Channels.** *Stable* takes stable releases only; *Release candidate*
+takes every release, RCs (`v1.2.3-rc.N`, published as GitHub pre-releases
+by `release.yml`) and stable ones, newest first, a stable after its own
+RCs. Each channel stays at the newest release on it: on the RC channel a
+stable that comes out after the last RC is the newest there too. Hubs from
+before channels read `releases/latest`, which skips pre-releases, so they
+never see an RC.
 
-**Update and restart**:
+The newest release on the channel, when newer than the running one, shows
+in the sidebar and in Settings › Updates, with one notification per
+version. Settings › Updates lists the channel's releases; picking one
+names the button: *Update to* (newer, stable), *Install* (newer, an RC) or
+*Go back to* (older), with no further question. Only a release on the
+chosen channel, or a kept version, installs. Development builds never
+check.
+
+**Installing a release** (an update, an RC, or going back):
 
 1. downloads this platform's file of the release and checks it against
    `checksums.txt`
@@ -477,21 +636,50 @@ notification per version. Development builds never check.
    app). It resumes every tab, and each environment gets the new version's
    backend when it connects.
 
+**What's new**: an update notes in `hub.json` which version it came from
+(`update.updated`). The first window on the new version shows that
+version's highlights from `internal/hub/whatsnew.json`, which ships inside
+the build (newest first; a release adds its entry under its tag), and
+tells the hub it was seen, so no other window shows it again. A fresh
+install and going back show nothing; Settings › Updates opens it again.
+
+**Going back** (Settings › Updates):
+
+- Before installing anything, the hub copies the running version to
+  `<state>/versions/<version>/` (the `.app`, or the binary) with
+  `kept.json` (its version and when it was installed). The two most
+  recently installed stay; older ones are removed.
+- Going back to a kept version puts that copy in place the same way an
+  update does (`replaceDir`, `replaceFile`), with no download; any other
+  older release is downloaded like an update. It turns automatic checks
+  off, so the version left isn't installed again behind your back.
+- A state file is refused by a version older than the one that wrote it
+  (`migrate.ErrNewer`). After going back, the copy kept when the newer
+  version upgraded it, `<file>.v<N>.bak`, becomes the state file at once,
+  and the newer one is kept as `<file>.newer`. Without that copy the old
+  error stands.
+
 ## Files and locks
 
 Both state files carry a `version`. Every change to a file's shape is a
 numbered step in that file's migrations (`internal/backend/migrations.go`,
 `internal/hub/migrations.go`), run by `internal/migrate`:
 
-- Steps upgrade the raw JSON one version at a time, so a file from any
-  release reads in the current one.
+- Steps upgrade the raw JSON one version at a time, from the version
+  v0.7.0 wrote (`backend.json` and `hub.json` 2, the page's settings 1),
+  so a file from v0.7.0 on reads in the current release. An older one is
+  refused with a message naming the file: start a v0.7.x once first, which
+  upgrades it, or delete it. An old `hub.json` stops the hub (in a dialog
+  when it was opened from Finder or Explorer); an old `backend.json` stops
+  its backend, and the environment shows the message.
 - Before writing an upgraded file, the old one is kept as
   `<file>.v<version>.bak`.
 - Every write is a new file renamed over the old one, so a crash mid-write
   leaves the old file whole.
 - A file from a newer release is refused, never overwritten.
-- Steps are never removed or changed once released, and each has a test
-  with a file of the version before it.
+- Steps are never changed once released, and each has a test with a file
+  of the version before it. The steps up to v0.7.0 were dropped, which is
+  why the chains start at 2.
 
 Version 1 is everything up to v0.6:
 - **backend.json:** `state.json` renamed; a tab's `startupMessage` became
@@ -501,20 +689,29 @@ Version 1 is everything up to v0.6:
 
 Version 2 is v0.7, where each tab has its own startup message:
 - **hub.json:** `settings.resume`, the default for every tab, moved to the
-  top level as `resumeDefault`. The hub keeps it only to pass to backends
-  (`-resume`) that haven't upgraded yet.
+  top level as `resumeDefault`, for backends that hadn't upgraded yet.
 - **backend.json:** a tab that followed the default (`resume: ""`) got the
   default's text as its own (`custom`), or none (`off`) if it was off.
+
+Versions 3 and 4 are v0.8:
+- **backend.json 3:** tabs have a `kind`; every tab before ran claude, and
+  its `claudeSessionId` became `agentSessionId`.
+- **backend.json 4:** a tab's `resume` and `resumeMessage` became
+  `startupMessage` `{enabled, message}`, as the global one is kept.
+- **hub.json 3:** environments are keyed by an `id` (local's is `local`),
+  and their name is only a label; the page's `lastCwd` and `lastUrl` moved
+  from the names to the ids.
 
 Everything is in `~/.claude-mux/` (`-state` moves it). On this machine:
 
 | File | Written by | Holds |
 |---|---|---|
-| `hub.json` | hub | `version`, `settings` (update check, the global startup message, `page`), `environments` in sidebar order with `local` among them, `update` (last check), `resumeDefault` (see above) |
+| `hub.json` | hub | `version`, `settings` (update check, `channel`, the global startup message, `page`), `environments` (`id`, `name`, `kind`, `target`) in sidebar order with `local` among them, `update` (last check, when each version was `installed`, the update What's new is `updated` from) |
 | `hub.lock` | hub | its pid and address, locked while it runs |
 | `hub.log` | hub | its output and its backends', when started from Finder or Explorer |
 | `cache/<version>/` | hub | downloaded backend builds |
 | `update/` | hub | an update being downloaded |
+| `versions/<version>/` | hub | the versions kept to go back to, each with `kept.json` |
 
 In every environment, this machine included:
 
@@ -522,6 +719,7 @@ In every environment, this machine included:
 |---|---|---|
 | `backend.json` | backend | the tabs and groups (`version`, `sessions`, `groups`) |
 | `backend-hooks.json` | backend | the hooks settings passed to every claude |
+| `plugin/` | backend | the `mux` plugin, with its `tabs` skill, passed to every Claude tab |
 | `backend.lock` | backend | its pid, locked while it runs |
 | `files/<tab id>/` | backend | files dropped or pasted into a tab, until it is closed |
 | `bin/<version>/claude-mux-backend` | hub | the installed backend; other versions are removed |
@@ -548,9 +746,20 @@ Anything that reaches a backend can start processes as you, so:
   - a write whose body isn't JSON (a cross-site form post)
 - the WebSockets (terminals and `/hub/ws`) keep gorilla's default origin
   check
+- the page has a Content Security Policy (see The page)
+- a browser tab's page proxy listens on loopback and answers only its own
+  address as `Host`; it refuses writes and WebSockets from other origins,
+  and sends a site only its own cookies (see Browser tabs); it reaches
+  what the environment can reach, as `ssh -L` would
 - backends listen on no port for the API. The hook port is loopback, and
   needs a token that is new on every start, so another user of a shared
-  host can't post statuses.
+  host can't post statuses or use the tab commands. A process inside a
+  tab inherits the token, so it can manage that environment's tabs (and
+  only those), as a claude there can. claude's own permission prompts
+  apply to the `tab` command itself, not to what it does: `tab send`
+  types into any tab of the environment, so allowing `"$CLAUDE_MUX_BIN"
+  tab *` in claude's permissions allows any command in any tab there,
+  one running with `--dangerously-skip-permissions` included.
 - remote environments are reached only with your own ssh, docker or WSL,
   with `BatchMode=yes`, so a host that wants a password fails instead of
   waiting for one
@@ -575,11 +784,12 @@ Run it from a regular terminal, not from a tab: the restart hangs that tab
 up too.
 
 CI (`.github/workflows/ci.yml`) runs on every push to main and every PR,
-and `scripts/check.sh` runs the same checks locally:
+with read-only permissions, and `scripts/check.sh` runs the same checks
+locally:
 
 | Job | Checks |
 |---|---|
-| go (ubuntu) | gofmt; vet for linux, windows and darwin; the tests, and the internals again with `-race` |
+| go (ubuntu) | gofmt; vet for linux, windows and darwin; the tests, and the internals again with `-race`; govulncheck (without cgo, as vet) |
 | lint (ubuntu) | golangci-lint (`.golangci.yml`) for linux and windows; ESLint on the page (`eslint.config.js`) |
 | mac | the hub with its window (cgo): vet, build, tests with `-race` |
 | windows | the hub with its window (cgo, WebView2): vet, build, tests, golangci-lint |
@@ -589,15 +799,18 @@ the actions and ESLint weekly, one PR each. ESLint is the only Node in the
 repo (`package.json`); nothing of it is built or shipped, and `go.mod`
 ignores `node_modules`.
 
-A `v*` tag runs `release.yml`:
+A `v*` tag runs `release.yml`. It runs CI first (`ci.yml` is reusable,
+`workflow_call`) and publishes only when CI passes; only the release job
+may write to the repository.
 
 | Job | Builds |
 |---|---|
+| ci | every check above |
 | backends (ubuntu) | every backend, cross-compiled without cgo; the Windows arm64 hub, without a window |
 | mac | a universal (arm64 + amd64) `claude-mux.app`, `scripts/macapp.sh`, zipped |
 | windows | the amd64 hub with its window (`-H=windowsgui`), icon from `cmd/hub/rsrc_windows_*.syso` |
 | linux (amd64, arm64) | the hub with its window, against WebKitGTK 4.1 |
-| release | `checksums.txt` and the GitHub release |
+| release | `checksums.txt` and the GitHub release, once every job above passed |
 
 `scripts/icons.sh` regenerates every icon file from `assets/icon/svg/`.
 
@@ -610,7 +823,20 @@ A `v*` tag runs `release.yml`:
   environment or WSL.
 - Each environment has its own claude, login and `~/.claude`. A
   conversation can't move between environments.
-- Only claudes claude-mux started are shown. claude in other terminals is
-  left alone.
+- Only claudes claude-mux started, or typed in its terminal tabs, are
+  shown. claude in other terminals is left alone. A claude typed in a
+  terminal tab can't be resumed by claude-mux, and without its hooks its
+  states are a guess from its output.
+- A browser tab's page is a frame on a loopback port: a site that needs
+  its own origin for sign-in (OAuth redirects to the real address, or a
+  sign-in that posts a form from one proxied site to another) may have to
+  be opened in the default browser.
+- Every proxied site shares 127.0.0.1's cookies in the browser. The
+  prefixes keep a site's requests and its `document.cookie` to its own,
+  but a malicious page's script can still read another proxied site's
+  cookies that aren't HttpOnly, through the browser's own cookie
+  accessors or `cookieStore`.
+- On native Windows a terminal tab can't tell what runs in it (see
+  Terminal tabs).
 - Claude Code picks its own colours (`/theme`). With a light terminal
   theme, its light theme reads better.

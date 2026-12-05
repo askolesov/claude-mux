@@ -37,10 +37,16 @@ func TestWriteFile(t *testing.T) {
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Errorf("left behind: %v", entries)
 	}
+	if err := WriteBytes(path, 0o600, []byte("bytes")); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "bytes" {
+		t.Errorf("got %q", data)
+	}
 	if err := CopyFile(path, filepath.Join(dir, "y"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(filepath.Join(dir, "y")); string(data) != "new" {
+	if data, _ := os.ReadFile(filepath.Join(dir, "y")); string(data) != "bytes" {
 		t.Errorf("copy %q", data)
 	}
 }

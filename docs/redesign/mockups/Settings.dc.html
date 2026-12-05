@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>claude-mux settings</title>
+<title>agent-mux settings</title>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -17,14 +17,19 @@ body{margin:0}
 <div style="position: relative; min-height: 900px; background: #0F1115; font-family: Inter, system-ui, sans-serif; font-size: 13px; color: #E6E8EC; line-height: 1.4">
 <dc-import name="Main" active-tab="billing-fix" hint-size="100%,900px"></dc-import>
 <div style="position: absolute; inset: 0; background: rgba(6,7,9,0.55); display: flex; justify-content: center; align-items: flex-start; padding: 64px 16px 16px">
-<div role="dialog" aria-label="Settings" style="width: 440px; max-width: 100%; background: #171A20; border: 1px solid #2E3440; border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,0.5); display: flex; flex-direction: column; max-height: 780px; overflow: hidden">
+<div role="dialog" aria-label="Settings" style="width: 440px; max-width: 100%; background: #171A20; border: 1px solid #2E3440; border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,0.5); display: flex; flex-direction: column; max-height: 848px; overflow: hidden">
 
 <div style="display: flex; align-items: center; padding: 16px 12px 10px 20px">
 <span style="flex: 1; font-size: 15px; font-weight: 600">Settings</span>
 <a href="Main.dc.html" aria-label="Close" style="width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: #9098A8"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg></a>
 </div>
 
-<div style="overflow-y: auto; padding: 0 20px 8px">
+<div role="tablist" aria-label="Settings sections" style="display: flex; gap: 18px; padding: 0 20px; border-bottom: 1px solid #252A33">
+<sc-for list="{{pages}}" as="p" hint-placeholder-count="2"><button type="button" role="tab" aria-selected="{{p.on}}" onClick="{{p.pick}}" style="{{p.style}}">{{p.label}}<sc-if value="{{p.badge}}" hint-placeholder-val="{{ false }}"><span aria-label="update available" style="display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: #7AA2F7; vertical-align: 2px"></span></sc-if></button></sc-for>
+</div>
+<div style="overflow-y: auto; padding: 4px 20px 12px">
+<sc-if value="{{pgGeneral}}" hint-placeholder-val="{{ true }}">
+<div>
 
 <div style="font-size: 11px; font-weight: 600; color: #8A92A2; padding: 10px 0 2px">Appearance</div>
 <div style="display: flex; align-items: center; gap: 12px; min-height: 32px">
@@ -56,11 +61,17 @@ body{margin:0}
 </div>
 
 <div style="font-size: 11px; font-weight: 600; color: #8A92A2; padding: 14px 0 2px; margin-top: 10px; border-top: 1px solid #252A33">Tabs</div>
+<sc-if value="{{closeSel}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; align-items: center; gap: 12px; min-height: 40px; margin: 2px -8px; padding: 0 8px; border-radius: 6px; background: {{closeHl}}">
+<span style="flex: 1; display: flex; flex-direction: column; gap: 1px"><label for="setClose">Ask before closing a tab</label><span style="font-size: 12px; color: #8A92A2">{{closeHint}}</span></span>
+<select id="setClose" style="height: 28px; padding: 0 8px; border: 1px solid #2B313C; border-radius: 6px; background: #0F1115; color: #E6E8EC; font: inherit; font-size: 12px"><sc-for list="{{closeOpts}}" as="o" hint-placeholder-count="3"><option selected="{{o.on}}">{{o.label}}</option></sc-for></select>
+</div>
+</sc-if>
 <sc-for list="{{tabSw}}" as="r" hint-placeholder-count="2">
 <button type="button" onClick="{{r.flip}}" role="switch" aria-checked="{{r.on}}" style="display: flex; align-items: center; gap: 12px; width: 100%; min-height: 32px; padding: 0; border: 0; background: transparent; color: #E6E8EC; font: inherit; font-size: 13px; text-align: left; cursor: pointer"><span style="flex: 1">{{r.label}}</span><span style="{{r.track}}"><span style="{{r.knob}}"></span></span></button>
 </sc-for>
 <sc-if value="{{startupOn}}" hint-placeholder-val="{{ false }}">
-<textarea rows="2" aria-label="Startup message for every tab" placeholder="Sent first, before a tab's own, whenever claude starts again in any tab" style="display: block; width: 100%; box-sizing: border-box; margin: 2px 0 8px; padding: 8px 10px; border: 1px solid #2B313C; border-radius: 6px; background: #0F1115; color: #E6E8EC; font: inherit; font-size: 13px; line-height: 1.45; resize: vertical; outline: none">You were restarted, and whatever ran in the background (shells, watchers, servers) is gone. Continue the work, if any.</textarea>
+<textarea rows="2" aria-label="Startup message for every Claude tab" placeholder="Sent first, before a tab's own, whenever claude starts again in any tab" style="display: block; width: 100%; box-sizing: border-box; margin: 2px 0 8px; padding: 8px 10px; border: 1px solid #2B313C; border-radius: 6px; background: #0F1115; color: #E6E8EC; font: inherit; font-size: 13px; line-height: 1.45; resize: vertical; outline: none">You were restarted, and whatever ran in the background (shells, watchers, servers) is gone. Continue the work, if any.</textarea>
 </sc-if>
 
 <div style="font-size: 11px; font-weight: 600; color: #8A92A2; padding: 14px 0 2px; margin-top: 10px; border-top: 1px solid #252A33">Notifications</div>
@@ -68,32 +79,50 @@ body{margin:0}
 <button type="button" onClick="{{r.flip}}" role="switch" aria-checked="{{r.on}}" style="display: flex; align-items: center; gap: 12px; width: 100%; min-height: 32px; padding: 0; border: 0; background: transparent; color: #E6E8EC; font: inherit; font-size: 13px; text-align: left; cursor: pointer"><span style="flex: 1">{{r.label}}</span><span style="{{r.track}}"><span style="{{r.knob}}"></span></span></button>
 </sc-for>
 
-<div style="font-size: 11px; font-weight: 600; color: #8A92A2; padding: 14px 0 2px; margin-top: 10px; border-top: 1px solid #252A33">Updates</div>
-<div style="display: flex; align-items: center; gap: 8px; min-height: 32px">
-<span style="{{everyStyle}}">Check every</span>
-<input type="number" min="1" max="365" value="{{days}}" onChange="{{onDays}}" aria-label="Days between checks" disabled="{{offCheck}}" style="{{daysStyle}}">
-<span style="{{everyStyle}}">{{daysWord}}</span>
-<span style="flex: 1"></span>
-<button type="button" onClick="{{flipCheck}}" role="switch" aria-checked="{{check.on}}" aria-label="Check automatically" style="padding: 0; border: 0; background: transparent; cursor: pointer"><span style="{{check.track}}"><span style="{{check.knob}}"></span></span></button>
 </div>
-<div style="display: flex; align-items: center; gap: 8px; min-height: 40px">
-<span style="color: #E6E8EC">0.9.2</span>
-<span style="color: #8A92A2">· {{lastChecked}}</span>
-<button type="button" onClick="{{checkNow}}" aria-label="Check now" title="Check now" style="width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 5px; background: transparent; color: #9098A8; cursor: pointer"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"></path><path d="M21 4v5h-5"></path></svg></button>
-<span style="flex: 1"></span>
-<button type="button" style="height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: #7AA2F7; color: #0F1115; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer">Update to 0.9.3</button>
+</sc-if>
+<sc-if value="{{pgUpdates}}" hint-placeholder-val="{{ false }}">
+<div>
+<div style="font-size: 11px; font-weight: 600; color: #8A92A2; padding: 10px 0 2px">Version</div>
+<div style="display: flex; align-items: center; gap: 12px; min-height: 32px">
+<span style="flex: 1">Installed</span>
+<span style="display: flex; align-items: center; gap: 6px"><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px">{{inst}}</span><sc-if value="{{instRc}}" hint-placeholder-val="{{ false }}"><span style="font-size: 10px; font-weight: 700; letter-spacing: 0.04em; padding: 1px 5px; border-radius: 4px; background: rgba(245,177,76,0.14); color: #F5B14C">RC</span></sc-if><span style="font-size: 12px; color: #8A92A2">· checked 14:20 ·</span><button type="button" style="border: 0; padding: 0; background: transparent; color: #AFC6FA; font: inherit; font-size: 12px; cursor: pointer">Check now</button></span>
 </div>
+<div style="display: flex; align-items: center; gap: 12px; min-height: 40px">
+<span style="flex: 1; display: flex; flex-direction: column; gap: 1px"><span>Channel</span><span style="font-size: 12px; color: #8A92A2">{{chanHint}}</span></span>
+<span role="radiogroup" aria-label="Update channel" style="display: flex; padding: 2px; border-radius: 7px; background: #0F1115; border: 1px solid #2B313C"><sc-for list="{{chan2}}" as="o" hint-placeholder-count="2"><button type="button" role="radio" aria-checked="{{o.on}}" onClick="{{o.pick}}" style="{{o.style}}">{{o.label}}</button></sc-for></span>
+</div>
+<div style="display: flex; align-items: center; gap: 12px; min-height: 36px">
+<label for="updVer" style="flex: 1">Version</label>
+<select id="updVer" onChange="{{onVer}}" style="width: 190px; height: 28px; padding: 0 8px; border: 1px solid #2B313C; border-radius: 6px; background: #0F1115; color: #E6E8EC; font: inherit; font-size: 12px"><sc-for list="{{vers}}" as="v" hint-placeholder-count="4"><option value="{{v.id}}" selected="{{v.on}}">{{v.label}}</option></sc-for></select>
+</div>
+<div style="display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 4px 0 2px">
+<span style="{{noteStyle}}">{{note}}<sc-if value="{{noteLink}}" hint-placeholder-val="{{ true }}"> <a href="WhatsNew.dc.html" style="color: #AFC6FA; text-decoration: none">What's new</a></sc-if></span>
+<sc-if value="{{hasAction}}" hint-placeholder-val="{{ true }}"><button type="button" style="{{actStyle}}">{{actLabel}}</button></sc-if>
+</div>
+<div style="font-size: 11px; font-weight: 600; color: #8A92A2; padding: 14px 0 2px; margin-top: 10px; border-top: 1px solid #252A33">Automatic updates</div>
+<div style="display: flex; align-items: center; gap: 12px; min-height: 32px">
+<span style="flex: 1">Check for updates automatically</span>
+<button type="button" onClick="{{flipCheck}}" role="switch" aria-checked="{{check.on}}" aria-label="Check for updates automatically" style="padding: 0; border: 0; background: transparent; cursor: pointer"><span style="{{check.track}}"><span style="{{check.knob}}"></span></span></button>
+</div>
+<div style="display: flex; align-items: center; gap: 12px; min-height: 36px; padding-bottom: 4px">
+<span style="{{everyStyle}}">How often</span>
+<span style="flex: 1"></span>
+<span role="radiogroup" aria-label="How often" style="display: flex; padding: 2px; border-radius: 7px; background: #0F1115; border: 1px solid #2B313C; opacity: {{freqOpacity}}"><sc-for list="{{freqSeg}}" as="o" hint-placeholder-count="2"><button type="button" role="radio" aria-checked="{{o.on}}" onClick="{{o.pick}}" disabled="{{offCheck}}" style="{{o.style}}">{{o.label}}</button></sc-for></span>
+</div>
+</div>
+</sc-if>
 
 </div>
 <div style="flex: none; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 20px; border-top: 1px solid #252A33; font-size: 12px; color: #8A92A2">
-<span style="flex: 1">State in <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px">~/.claude-mux</span></span>
+<span style="flex: 1">State in <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px">~/.agent-mux</span></span>
 <button type="button" style="border: 0; padding: 0; background: transparent; color: #AFC6FA; font: inherit; cursor: pointer">Open log</button>
 </div>
 </div>
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+<script type="text/x-dc" data-dc-script data-props='{"closeAsk":{"editor":"enum","options":["always","working","never"],"default":"always"},"channel":{"editor":"enum","options":["stable","rc"],"default":"stable"},"installed":{"editor":"enum","options":["0.9.2","0.9.3","0.9.4-rc.2"],"default":"0.9.2"},"stableOut":{"editor":"boolean","default":false},"version":{"editor":"enum","options":["","0.9.3","0.9.2","0.9.1","0.9.4-rc.2"],"default":""},"page":{"editor":"enum","options":["general","updates"],"default":"general"},"$preview":{"width":1440,"height":900}}'>
 class Component extends DCLogic {
   renderVals() {
     const s = this.state || {};
@@ -111,22 +140,83 @@ class Component extends DCLogic {
     };
     const fs = s.fs || 13;
     const check = sw('check', '', true);
-    const startupSw = sw('startup', 'Startup message for every tab', false);
-    const days = s.days || 1;
+    const startupSw = sw('startup', 'Startup message for every Claude tab', false);
+    const page = s.page || this.props.page || 'general';
+    const PCLOSE = true; // Ask before closing a tab: Always / Only while working / Never
+    const closeVal = this.props.closeAsk || 'always';
+    const truthy = (v) => v === true || v === 'true';
+    const PROPC = true; // the channel + version layout is the Updates page
+    const RC = PROPC && this.props.channel === 'rc';
+    const sw0 = s.sw !== undefined ? s.sw : (PROPC ? (this.props.switching || '') : '');
+    const stableWay = s.way || 'wait';
+    // Pick a channel, pick a version from it (the newest is preselected), Apply.
+    const INSTALLED = this.props.installed || '0.9.2';
+    const VERS = { stable: [['0.9.3', 'latest'], ['0.9.2', ''], ['0.9.1', ''], ['0.9.0', '']],
+      // Release candidate shows every release, stable ones included, newest first: a stable that comes out
+      // after the last RC is newer, so it's offered there too and nobody is left behind on an RC.
+      rc: [['0.9.4-rc.2', 'latest'], ['0.9.4-rc.1', ''], ['0.9.3', 'stable'], ['0.9.3-rc.1', ''], ['0.9.2', 'stable'], ['0.9.1', 'stable']] };
+    if (this.props.stableOut === true || this.props.stableOut === 'true') {
+      // 0.9.4 (stable) came out after 0.9.4-rc.2: the RC channel offers it as its newest release.
+      VERS.stable = [['0.9.4', 'latest']].concat(VERS.stable.map((v) => [v[0], '']));
+      VERS.rc = [['0.9.4', 'latest']].concat(VERS.rc.map((v) => [v[0], '']));
+    }
+    const chan = s.chan || (PROPC ? (this.props.channel || 'stable') : 'stable');
+    const order = ['0.9.0', '0.9.1', '0.9.2', '0.9.3-rc.1', '0.9.3', '0.9.4-rc.1', '0.9.4-rc.2', '0.9.4'];
+    const ver = s.ver || (PROPC && this.props.version && !s.chan ? this.props.version : VERS[chan][0][0]);
+    const older = order.indexOf(ver) < order.indexOf(INSTALLED);
+    const latest = VERS[chan][0][0];
+    const noteText = ver === INSTALLED ? (ver === latest ? 'You’re on the latest ' + (chan === 'rc' ? 'release candidate.' : 'stable version.') : 'This is the version you have.')
+      : older ? 'Restarts on ' + ver + '. Tabs and sessions stay; automatic updates pause.'
+      : (ver.indexOf('rc') >= 0 ? 'A release candidate, may have rough edges. Restarts the app.' : 'Restarts the app; your tabs keep running.');
     return {
+      pgGeneral: page === 'general', pgUpdates: page === 'updates',
+      chan2: [['stable', 'Stable'], ['rc', 'Release candidate']].map((o) => ({ label: o[1], on: chan === o[0], pick: () => this.setState({ chan: o[0], ver: undefined }),
+        style: 'height:24px;padding:0 10px;border:0;border-radius:5px;font:inherit;font-size:12px;cursor:pointer;background:' + (chan === o[0] ? '#2B3242' : 'transparent') + ';color:' + (chan === o[0] ? '#E6E8EC' : '#9098A8') })),
+      chanHint: chan === 'rc' ? 'All releases, RCs included' : 'Stable releases only',
+      inst: INSTALLED, instRc: INSTALLED.indexOf('rc') >= 0,
+      vers: VERS[chan].map((v) => ({ id: v[0], label: v[0] + (v[0] === INSTALLED ? ' · installed' : v[1] === 'latest' ? ' · latest' : ''), on: v[0] === ver })),
+      onVer: (e) => this.setState({ ver: e.target.value }),
+      hasAction: ver !== INSTALLED,
+      actLabel: older ? 'Go back to ' + ver : (ver.indexOf('rc') >= 0 ? 'Install ' + ver : 'Update to ' + ver),
+      actStyle: 'flex:none;height:30px;padding:0 14px;border-radius:6px;font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;' + (older ? 'background:transparent;color:#F5B14C;border:1px solid rgba(245,177,76,0.5)' : 'border:0;background:#7AA2F7;color:#0F1115'),
+      note: noteText, noteLink: ver !== INSTALLED && !older,
+      noteStyle: 'flex:1;font-size:12px;line-height:1.45;color:' + (older ? '#E9D4AE' : '#9098A8'),
+      pages: [['general', 'General', false], ['updates', 'Updates', !(PROPC && INSTALLED === VERS[chan][0][0])]].map((p) => ({ label: p[1], on: page === p[0], badge: p[2], pick: set('page', p[0]),
+        style: 'height:34px;padding:0;border:0;background:transparent;font:inherit;font-size:13px;cursor:pointer;margin-bottom:-1px;border-bottom:2px solid ' + (page === p[0] ? '#7AA2F7' : 'transparent') + ';color:' + (page === p[0] ? '#E6E8EC' : '#8A92A2') })),
       themeSeg: seg('theme', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], 'auto'),
       rowsSeg: seg('rows', [['two', 'Detailed'], ['one', 'Compact']], 'one'),
       fontSize: fs, fontDown: set('fs', Math.max(10, fs - 1)), fontUp: set('fs', Math.min(20, fs + 1)),
       termSw: [sw('scroll', 'Terminal scroll bar', false)],
-      tabSw: [sw('confirm', 'Ask before closing a tab', true), startupSw],
+      // Closing confirmation is a three-way choice; the dialog's "Don't ask again" sets it to Never.
+      closeSel: PCLOSE, closeHl: PCLOSE && closeVal === 'never' ? 'rgba(122,162,247,0.08)' : 'transparent',
+      closeOpts: [['always', 'Always'], ['working', 'Only while working'], ['never', 'Never']].map((o) => ({ label: o[1], on: o[0] === closeVal })),
+      closeHint: closeVal === 'never' ? 'Off since you chose \u201CDon\u2019t ask again\u201D' : closeVal === 'working' ? 'Only when the tab is busy' : 'For every tab',
+      tabSw: PCLOSE ? [startupSw] : [sw('confirm', 'Ask before closing a tab', true), startupSw],
       startupOn: startupSw.on,
       noteSw: [sw('nNeeds', 'When a tab needs me', true), sw('nDone', 'When a tab finishes', true), sw('nBg', 'Only while I am in another window', true)],
       check: check, flipCheck: check.flip, offCheck: !check.on,
-      days: days, daysWord: days === 1 ? 'day' : 'days',
       everyStyle: 'color:' + (check.on ? '#E6E8EC' : '#6B7383'),
-      daysStyle: 'width:46px;height:28px;padding:0 8px;border:1px solid #2B313C;border-radius:6px;background:#0F1115;font-family:"JetBrains Mono",monospace;font-size:12px;text-align:right;color:' + (check.on ? '#E6E8EC' : '#6B7383'),
-      onDays: (e) => this.setState({ days: Math.max(1, parseInt(e.target.value, 10) || 1) }),
-      lastChecked: s.checking ? 'checking…' : 'checked today at 14:20',
+      lastChecked: s.checking ? 'Checking…' : 'Checked today, 14:20', canCheck: !s.checking,
+      curVer: RC ? '0.9.4-rc.2' : '0.9.2', onRc: RC, hasUpdate: true,
+      statusLine: RC ? '0.9.4-rc.3 is ready to install' : '0.9.3 is ready to install',
+      updLabel: RC ? 'Update to rc.3' : 'Update to 0.9.3',
+      newText: RC ? 'New in 0.9.4-rc.3: fixes the address bar losing focus on reload.' : 'New in 0.9.3: browser tabs keep their scroll position; faster start on SSH hosts.',
+      rb1: RC ? '0.9.4-rc.1 — installed 24 Nov' : '0.9.1 — installed 3 Nov', rb2: RC ? '0.9.3 — installed 20 Nov' : '0.9.0 — installed 21 Oct',
+      showChannel: PROPC, askToRc: PROPC && sw0 === 'toRc', askToStable: PROPC && sw0 === 'toStable',
+      channelHint: RC ? 'A week or two before stable' : 'Tested releases only',
+      chanSeg: [['stable', 'Stable'], ['rc', 'Release candidate']].map((o) => {
+        const on = (sw0 === 'toRc' ? 'rc' : sw0 === 'toStable' ? 'stable' : (RC ? 'rc' : 'stable')) === o[0];
+        return { label: o[1], on: on, pick: () => this.setState({ sw: o[0] === 'rc' ? (RC ? '' : 'toRc') : (RC ? 'toStable' : '') }),
+          style: 'height:24px;padding:0 10px;border:0;border-radius:5px;font:inherit;font-size:12px;cursor:pointer;background:' + (on ? '#2B3242' : 'transparent') + ';color:' + (on ? '#E6E8EC' : '#9098A8') };
+      }),
+      cancelChan: () => this.setState({ sw: '' }),
+      stableOpts: [['wait', 'Stay on 0.9.4-rc.2 until 0.9.4 is out', 'No restart. The next update you get is stable 0.9.4.'], ['now', 'Go back to 0.9.3 now', 'agent-mux restarts on 0.9.3. Your tabs, groups and Claude sessions stay.']].map((o) => ({ title: o[1], text: o[2], on: stableWay === o[0], pick: () => this.setState({ way: o[0] }) })),
+      toStableLabel: stableWay === 'now' ? 'Switch and go back to 0.9.3' : 'Switch to stable',
+      doUpdate: () => {},
+      freqSeg: seg('freq', [['day', 'Daily'], ['week', 'Weekly']], 'day').map((o) => Object.assign(o, { style: o.style + (check.on ? '' : ';cursor:default') })),
+      freqOpacity: check.on ? '1' : '0.45',
+      rbAsk: !!s.rb || (this.props.rollback === true || this.props.rollback === 'true'), rbIdle: !(s.rb || (this.props.rollback === true || this.props.rollback === 'true')),
+      askRb: set('rb', true), cancelRb: set('rb', false),
       checkNow: () => this.setState({ checking: !s.checking })
     };
   }

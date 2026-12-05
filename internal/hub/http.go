@@ -17,7 +17,7 @@ import (
 type handler struct{ hub *Hub }
 
 // Handler serves the page at /, the hub's own API under /hub/, and each
-// environment's backend under /env/<name>/, with the prefix cut.
+// environment's backend under /env/<id>/, with the prefix cut.
 func (h *Hub) Handler() http.Handler {
 	hh := handler{hub: h}
 	gin.SetMode(gin.ReleaseMode)
@@ -39,14 +39,16 @@ func (h *Hub) Handler() http.Handler {
 	hub.GET("/targets/:kind", hh.targets)
 	hub.POST("/environments", hh.addEnv)
 	hub.PUT("/environments/order", hh.reorderEnvs)
-	hub.POST("/environments/:name/reconnect", hh.reconnectEnv)
-	hub.PUT("/environments/:name", hh.renameEnv)
-	hub.DELETE("/environments/:name", hh.removeEnv)
+	hub.POST("/environments/:id/reconnect", hh.reconnectEnv)
+	hub.PUT("/environments/:id", hh.renameEnv)
+	hub.DELETE("/environments/:id", hh.removeEnv)
 	hub.PUT("/settings", hh.setSettings)
 	hub.POST("/update/check", hh.checkUpdate)
-	hub.POST("/update/apply", hh.applyUpdate)
+	hub.POST("/update/install", hh.install)
+	hub.POST("/update/seen", hh.seenWhatsNew)
+	hub.POST("/browse", hh.browse)
 
-	r.Any("/env/:name/*path", hh.toEnv)
+	r.Any("/env/:id/*path", hh.toEnv)
 	return r
 }
 
@@ -125,49 +127,82 @@ func (hh handler) addEnv(c *gin.Context) {
 
 func (hh handler) reorderEnvs(c *gin.Context) {
 	var req struct {
-		Names []string `json:"names" binding:"required"`
+		IDs []string `json:"ids" binding:"required"`
 	}
 	if bind(c, &req) {
-		respond(c, nil, hh.hub.Reorder(req.Names))
+		respond(c, nil, hh.hub.Reorder(req.IDs))
 	}
 }
 
-func (hh handler) reconnectEnv(c *gin.Context) { respond(c, nil, hh.hub.Reconnect(c.Param("name"))) }
+func (hh handler) reconnectEnv(c *gin.Context) { respond(c, nil, hh.hub.Reconnect(c.Param("id"))) }
 
 func (hh handler) renameEnv(c *gin.Context) {
 	var req struct {
 		Name string `json:"name" binding:"required"`
 	}
 	if bind(c, &req) {
-		respond(c, nil, hh.hub.Rename(c.Param("name"), req.Name))
+		respond(c, nil, hh.hub.Rename(c.Param("id"), req.Name))
 	}
 }
 
-func (hh handler) removeEnv(c *gin.Context) { respond(c, nil, hh.hub.Remove(c.Param("name"))) }
+func (hh handler) removeEnv(c *gin.Context) { respond(c, nil, hh.hub.Remove(c.Param("id"))) }
 
+// setSettings changes the settings the body names (Hub.SetSettings).
 func (hh handler) setSettings(c *gin.Context) {
-	var s Settings
-	if bind(c, &s) {
-		respond(c, nil, hh.hub.SetSettings(s))
+	patch, err := c.GetRawData()
+	if err == nil {
+		err = hh.hub.SetSettings(patch)
 	}
+	respond(c, nil, err)
 }
 
 func (hh handler) checkUpdate(c *gin.Context) {
 	respond(c, nil, hh.hub.updates.Check(c.Request.Context()))
 }
 
-// applyUpdate installs the newest release, streaming its progress
-// ({"step": …}), and then restarts the hub into it. The update goes on if
-// the page goes away.
-func (hh handler) applyUpdate(c *gin.Context) {
+// install restarts the hub on a release of the channel: newer (an update)
+// or older (going back), streaming its progress ({"step": …}). It goes on
+// if the page goes away.
+func (hh handler) install(c *gin.Context) {
+	var req struct {
+		Version string `json:"version" binding:"required"`
+	}
+	if !bind(c, &req) {
+		return
+	}
 	out := stream.NewLines(c)
-	out.End(hh.hub.updates.Apply(func(step string) { out.Send(gin.H{"step": step}) }))
+	out.End(hh.hub.updates.Install(req.Version, func(step string) { out.Send(gin.H{"step": step}) }))
+}
+
+// seenWhatsNew notes that What's new was shown, so no window shows it again.
+func (hh handler) seenWhatsNew(c *gin.Context) {
+	hh.hub.updates.SeenWhatsNew()
+	respond(c, nil, nil)
+}
+
+// browse answers where a browser tab shows an address of its environment
+// (env, its id): the address on the page proxy for its origin (browse.go).
+func (hh handler) browse(c *gin.Context) {
+	var req struct {
+		Env string `json:"env" binding:"required"`
+		URL string `json:"url" binding:"required"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	e := hh.hub.env(req.Env)
+	if e == nil {
+		respond(c, nil, errNoEnv)
+		return
+	}
+	u, err := hh.hub.pages.open(e, req.URL)
+	respond(c, gin.H{"url": u}, err)
 }
 
 // toEnv forwards a request to an environment's backend, with
-// /env/<name> cut from its path.
+// /env/<id> cut from its path.
 func (hh handler) toEnv(c *gin.Context) {
-	e := hh.hub.env(c.Param("name"))
+	e := hh.hub.env(c.Param("id"))
 	if e == nil {
 		respond(c, nil, errNoEnv)
 		return

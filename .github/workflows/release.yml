@@ -12,20 +12,25 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   VERSION: ${{ github.ref_name }}
   CGO_CXXFLAGS: -Wno-deprecated-literal-operator
 
 jobs:
+  # Every check CI runs on a branch: a tag on a commit that fails them
+  # builds, but isn't published.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   backends:
     runs-on: ubuntu-latest
     env:
       CGO_ENABLED: "0"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: go vet ./... && go test ./...
@@ -39,7 +44,7 @@ jobs:
           # No cgo for Windows on Arm here: that hub opens the page in the
           # browser, and keeps its console, which closing quits it.
           GOOS=windows GOARCH=arm64 go build -trimpath -ldflags="-s -X main.version=$VERSION" -o dist/claude-mux-windows-arm64.exe ./cmd/hub
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: backends
           path: dist/*
@@ -47,8 +52,8 @@ jobs:
   mac:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Build
@@ -56,7 +61,7 @@ jobs:
           scripts/macapp.sh "$VERSION" out
           mkdir dist
           ditto -c -k --keepParent out/claude-mux.app dist/claude-mux-mac.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mac
           path: dist/*
@@ -69,13 +74,13 @@ jobs:
     env:
       CGO_ENABLED: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Build
         run: go build -trimpath -ldflags="-s -H=windowsgui -X main.version=$VERSION" -o dist/claude-mux-windows-amd64.exe ./cmd/hub
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: dist/*
@@ -90,8 +95,8 @@ jobs:
     env:
       CGO_ENABLED: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Build
@@ -102,22 +107,32 @@ jobs:
           mkdir pc
           printf 'Name: webkit2gtk-4.0\nDescription: webkit2gtk-4.1 by the old name\nVersion: 2.0\nRequires: webkit2gtk-4.1\n' > pc/webkit2gtk-4.0.pc
           PKG_CONFIG_PATH=$PWD/pc go build -trimpath -ldflags="-s -X main.version=$VERSION" -o dist/claude-mux-linux-${{ matrix.arch }} ./cmd/hub
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-${{ matrix.arch }}
           path: dist/*
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [backends, mac, windows, linux]
+    needs: [ci, backends, mac, windows, linux]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # to create the release
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
-      - run: cd dist && sha256sum * > checksums.txt && ls -l
+      - run: cd dist && sha256sum -- * > checksums.txt && ls -l
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes
+        # A release candidate (v1.2.3-rc.N) is a pre-release and never the
+        # latest: only the Release candidate channel offers it, and hubs from
+        # before channels, which read releases/latest, never see it.
+        run: |
+          if [[ "$VERSION" == *-rc.* ]]; then
+            gh release create "$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes --prerelease --latest=false
+          else
+            gh release create "$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes
+          fi

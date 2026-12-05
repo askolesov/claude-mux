@@ -1,0 +1,388 @@
+{
+  "v": 3,
+  "attachments": {},
+  "boards": {
+    "BrowserTab.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "A browser tab",
+      "w": 1440,
+      "x": 6080,
+      "y": 0
+    },
+    "ClaudeInTerminal.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Claude started in a terminal tab",
+      "w": 1440,
+      "x": 7600,
+      "y": 0
+    },
+    "ConnectEnv.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Connect environment",
+      "w": 1440,
+      "x": 0,
+      "y": 5040
+    },
+    "ContextMenu.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Right-click: New Claude, terminal, browser tab",
+      "w": 1440,
+      "x": 1520,
+      "y": 1260
+    },
+    "Detailed.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Detailed rows",
+      "w": 1440,
+      "x": 1520,
+      "y": 0
+    },
+    "EnvSettings.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Environment settings",
+      "w": 1440,
+      "x": 1520,
+      "y": 5040
+    },
+    "Glyphs.dc.html": {
+      "h": 560,
+      "title": "Tab glyphs · Claude, terminal, browser",
+      "w": 1440,
+      "x": 1520,
+      "y": 6300
+    },
+    "Icon.dc.html": {
+      "h": 400,
+      "title": "Icon · stacked terminals",
+      "w": 1440,
+      "x": 0,
+      "y": 6300
+    },
+    "Jump.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Jump (⌘K)",
+      "w": 1440,
+      "x": 9120,
+      "y": 0
+    },
+    "Light.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Light theme",
+      "w": 1440,
+      "x": 3040,
+      "y": 0
+    },
+    "Main.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main window · compact rows (default)",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "MissingAgent.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Claude not installed (asked on first start)",
+      "w": 1440,
+      "x": 3040,
+      "y": 5040
+    },
+    "NewBrowser.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "New browser tab",
+      "w": 1440,
+      "x": 4560,
+      "y": 1260
+    },
+    "NewGroup.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "New group, named in place",
+      "w": 1440,
+      "x": 6080,
+      "y": 1260
+    },
+    "NewTab.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "New tab (Claude)",
+      "w": 1440,
+      "x": 3040,
+      "y": 1260
+    },
+    "PlusMenu.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "The + menu (same list as right-click)",
+      "w": 1440,
+      "x": 0,
+      "y": 1260
+    },
+    "RenameTab.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Rename a tab in place (any kind)",
+      "w": 1440,
+      "x": 0,
+      "y": 2520
+    },
+    "Settings.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Settings · General",
+      "w": 1440,
+      "x": 0,
+      "y": 3780
+    },
+    "TabSettings.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Tab settings (Claude)",
+      "w": 1440,
+      "x": 4560,
+      "y": 2520
+    },
+    "SidebarResize.dc.html": {
+      "x": 4560,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "Resize the sidebar (drag the edge, double-click resets)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "TabMenuBrowser.dc.html": {
+      "x": 1520,
+      "y": 2520,
+      "w": 1440,
+      "h": 900,
+      "title": "Right-click on a browser tab",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "TabMenuTerminal.dc.html": {
+      "x": 3040,
+      "y": 2520,
+      "w": 1440,
+      "h": 900,
+      "title": "Right-click on a terminal tab",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "TabSettingsTerminal.dc.html": {
+      "x": 6080,
+      "y": 2520,
+      "w": 1440,
+      "h": 900,
+      "title": "Tab settings (terminal)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "TabSettingsBrowser.dc.html": {
+      "x": 7600,
+      "y": 2520,
+      "w": 1440,
+      "h": 900,
+      "title": "Tab settings (browser tab)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "SettingsUpdates.dc.html": {
+      "x": 3040,
+      "y": 3780,
+      "w": 1440,
+      "h": 900,
+      "title": "Settings · Updates: an update is out",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WhatsNew.dc.html": {
+      "x": 10640,
+      "y": 3780,
+      "w": 1440,
+      "h": 900,
+      "title": "What's new, after an update",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "SettingsChannelRc.dc.html": {
+      "w": 1440,
+      "h": 900,
+      "expand": "fill",
+      "is_interactive": true,
+      "x": 4560,
+      "y": 3780,
+      "title": "Settings · Updates: Release candidate channel"
+    },
+    "SettingsGoBack.dc.html": {
+      "w": 1440,
+      "h": 900,
+      "expand": "fill",
+      "is_interactive": true,
+      "x": 6080,
+      "y": 3780,
+      "title": "Settings · Updates: going back to an older version"
+    },
+    "SettingsUpToDate.dc.html": {
+      "w": 1440,
+      "h": 900,
+      "expand": "fill",
+      "is_interactive": true,
+      "x": 7600,
+      "y": 3780,
+      "title": "Settings · Updates: up to date"
+    },
+    "SettingsStableAfterRc.dc.html": {
+      "w": 1440,
+      "h": 900,
+      "expand": "fill",
+      "is_interactive": true,
+      "x": 9120,
+      "y": 3780,
+      "title": "Settings · Updates: on an RC, a newer stable is out"
+    },
+    "CloseTab.dc.html": {
+      "x": 9120,
+      "y": 2520,
+      "w": 1440,
+      "h": 900,
+      "title": "Close a tab: confirmation",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "CloseTabChecked.dc.html": {
+      "x": 10640,
+      "y": 2520,
+      "w": 1440,
+      "h": 900,
+      "title": "Close a tab: “Don’t ask again” ticked",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "SettingsCloseNever.dc.html": {
+      "w": 1440,
+      "h": 900,
+      "y": 3780,
+      "title": "Settings · General: closing set to Never",
+      "expand": "fill",
+      "is_interactive": true,
+      "x": 1520
+    }
+  },
+  "createdOnFiles": {
+    "at": "2026-10-27T11:20:00Z",
+    "v": 1
+  },
+  "designSystems": [],
+  "launch": {
+    "view": "canvas"
+  },
+  "notes": {
+    "rowMain": {
+      "kind": "title1",
+      "text": "Main window",
+      "x": 0,
+      "y": -260,
+      "maxW": 10560
+    },
+    "rowCreate": {
+      "kind": "title1",
+      "text": "Creating tabs and groups",
+      "x": 0,
+      "y": 1000,
+      "maxW": 7520
+    },
+    "rowTab": {
+      "kind": "title1",
+      "text": "Managing a tab",
+      "x": 0,
+      "y": 2260,
+      "maxW": 12080
+    },
+    "rowSettings": {
+      "kind": "title1",
+      "text": "Settings and updates",
+      "x": 0,
+      "y": 3520,
+      "maxW": 12080
+    },
+    "rowEnvs": {
+      "kind": "title1",
+      "text": "Environments",
+      "x": 0,
+      "y": 4780,
+      "maxW": 4480
+    },
+    "rowIcons": {
+      "kind": "title1",
+      "text": "Icon and tab glyphs",
+      "x": 0,
+      "y": 6040,
+      "maxW": 2960
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Detailed.dc.html",
+    "Light.dc.html",
+    "SidebarResize.dc.html",
+    "BrowserTab.dc.html",
+    "ClaudeInTerminal.dc.html",
+    "Jump.dc.html",
+    "PlusMenu.dc.html",
+    "ContextMenu.dc.html",
+    "NewTab.dc.html",
+    "NewBrowser.dc.html",
+    "NewGroup.dc.html",
+    "RenameTab.dc.html",
+    "TabMenuBrowser.dc.html",
+    "TabMenuTerminal.dc.html",
+    "TabSettings.dc.html",
+    "TabSettingsTerminal.dc.html",
+    "TabSettingsBrowser.dc.html",
+    "CloseTab.dc.html",
+    "CloseTabChecked.dc.html",
+    "Settings.dc.html",
+    "SettingsCloseNever.dc.html",
+    "SettingsUpdates.dc.html",
+    "SettingsChannelRc.dc.html",
+    "SettingsGoBack.dc.html",
+    "SettingsUpToDate.dc.html",
+    "SettingsStableAfterRc.dc.html",
+    "WhatsNew.dc.html",
+    "ConnectEnv.dc.html",
+    "EnvSettings.dc.html",
+    "MissingAgent.dc.html",
+    "Icon.dc.html",
+    "Glyphs.dc.html"
+  ],
+  "pages": [],
+  "title": "agent-mux redesign"
+}

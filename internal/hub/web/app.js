@@ -8,11 +8,12 @@ const isMac = /Mac/.test(navigator.platform);
 const MOD = isMac ? "⌘" : "Ctrl+";
 
 // The hub sends everything over one WebSocket (streamHub): the environments,
-// each with its backend's state, which holds its tabs. A tab's key is
-// "<environment>/<id>".
-let envs = [];                   // [{name, kind, target, state, platform, latency, step, error, backend: {claude, sessions, groups, defaultCwd}}]
+// each with its backend's state, which holds its tabs. Environments are
+// known by their id; a name is only their label. A tab's key is
+// "<environment id>/<tab id>".
+let envs = [];                   // [{id, name, kind, target, state, platform, latency, step, error, backend: {claude, sessions, groups, defaultCwd}}]
 let update = null;               // what the hub knows about updates
-let hubSettings = null;          // {checkUpdates, everyDays, page}
+let hubSettings = null;          // {checkUpdates, everyDays, channel, startupMessage, page}
 let hubVersion = "", hubPlatform = "", hubStateDir = "";
 let hubKinds = [];               // the kinds of environment this machine can add
 let tabs = [];                   // every environment's tabs in sidebar order: {...session, env, key}
@@ -25,11 +26,25 @@ const selection = {
 };
 let pendingSelect = selection.get() || store.get("mux.selected"); // until its tab shows up
 const terms = new Map();         // tab key -> {key, term, fit, ws, el, closed, retry}
+const views = new Map();         // browser tab key -> its page (ensureView)
 const lastStatus = new Map();    // tab key -> status, for notifications
 
-const STATUS_TEXT = { starting: "Starting", working: "Working", ready: "Ready", "needs-you": "Needs you", exited: "Exited", stopped: "Stopped" };
-// The frequent flags, offered as checkboxes under the arguments.
+// What a tab runs, as New tab and the menus name it.
+const TAB_KINDS = ["claude", "terminal", "browser"];
+const TAB_KIND_TEXT = { claude: "Claude", terminal: "Terminal", browser: "Browser" };
+const newLabel = (kind) => ({ claude: "New Claude", terminal: "New terminal", browser: "New browser tab" })[kind];
+// Every New has a key, which works without opening a menu.
+const ALT = isMac ? "⌥" : "Alt+";
+const SHIFT_ALT = isMac ? "⇧⌥" : "Shift+Alt+";
+const SHIFT_MOD = isMac ? "⇧⌘" : "Ctrl+Shift+";
+const NEW_KEYS = { claude: ALT + "N", terminal: ALT + "T", browser: ALT + "B" };
+const GROUP_KEY = SHIFT_ALT + "N";
+// claudeLike: the tab runs claude, its own or one typed in a terminal.
+const claudeLike = (t) => t.kind === "claude" || !!t.runsClaude;
+// Claude's frequent flags, offered as checkboxes under the arguments.
 const FLAGS = ["--dangerously-skip-permissions", "--chrome"];
+// flagsOf is the frequent flags a kind's tab offers: only Claude's has any.
+const flagsOf = (kind) => (kind === "claude" ? FLAGS : []);
 const FLAG_SHORT = { "--dangerously-skip-permissions": "skip permissions", "--chrome": "chrome" };
 const KIND_TEXT = { local: "This machine", ssh: "SSH host", docker: "Docker container", wsl: "WSL distro" };
 
@@ -37,34 +52,31 @@ const KIND_TEXT = { local: "This machine", ssh: "SSH host", docker: "Docker cont
 // Kept by the hub in hub.json (settings.page), so the app's window and a
 // browser see the same; a copy in this browser paints the first frame.
 const PAGE_DEFAULTS = {
-  confirmClose: true,
+  // Whether closing a tab asks first: always, working (only while the tab
+  // is busy) or never; closeNeverByAsk says Never came from Don't ask again.
+  closeAsk: "always", closeNeverByAsk: false,
   theme: "auto", termTheme: "auto", termSize: 13, termScrollbar: false, tabRows: "one",
   notifyNeeds: true, notifyReady: true, notifyAway: true,
-  // What New tab starts from: the options of the last tab started.
-  lastTab: { startup: false, message: "", args: "", flags: [...FLAGS] },
-  // The directory of the last tab started, by environment name.
+  // What New tab starts from: the options of the last Claude tab started.
+  lastTabs: {
+    claude: { startup: false, message: "", args: "", flags: [...FLAGS] },
+  },
+  lastKind: "claude",
+  // The directory of the last tab started, by environment id.
   lastCwd: {},
+  // The address of the last browser tab opened, by environment id.
+  lastUrl: {},
 };
 // PAGE_STEPS upgrade the page's settings, one version each, like the
-// hub's and the backends' files. Never remove one.
+// hub's and the backends' files, from PAGE_FIRST, the version v0.7.0 wrote:
+// PAGE_STEPS[i] upgrades version PAGE_FIRST + i. Settings from before it
+// are dropped for the defaults. Never remove or change a step once
+// released: add the next one.
+const PAGE_FIRST = 1;
 const PAGE_STEPS = [
-  // 0 → 1 (v0.7): one layout, no sort, no font choice; New tab repeats the
-  // last tab instead of its own defaults.
-  (p) => {
-    if (p.newArgs !== undefined || p.newFlags !== undefined) {
-      const flags = p.newFlags || [];
-      p.lastTab = {
-        startup: false, message: "",
-        args: [...flags.filter((f) => !FLAGS.includes(f)), p.newArgs || ""].join(" ").trim(),
-        flags: flags.filter((f) => FLAGS.includes(f)),
-      };
-    }
-    if (p.termSize > 20) p.termSize = 20;
-    for (const k of ["layout", "sort", "termFont", "newEnv", "newCwd", "newArgs", "newFlags", "notifyExited", "badge"]) delete p[k];
-  },
-  // 1 → 2 (v0.7.12): compact tab rows by default. Every saved page carried
-  // the old default, so a page on Detailed is asked once (askCompact).
-  (p) => { if (p.tabRows === "two") p.askCompact = true; },
+  // 1 → 2 (v0.7.12): compact tab rows by default. A page on Detailed was
+  // asked once whether to switch; it stays on Detailed now.
+  () => {},
   // 2 → 3 (v0.7.16): the last directory moves from this browser's storage,
   // which an OS reinstall or another browser doesn't have, to the hub.
   (p) => {
@@ -77,26 +89,32 @@ const PAGE_STEPS = [
       }
     } catch { /* storage blocked: nothing to move */ }
   },
+  // 3 → 4 (v0.8): tabs have kinds; New tab repeats the last tab of its
+  // kind.
+  (p) => {
+    if (p.lastTab) p.lastTabs = { ...PAGE_DEFAULTS.lastTabs, claude: p.lastTab };
+    delete p.lastTab;
+  },
+  // 4 → 5 (v0.8): Ask before closing a tab is Always / Only while working /
+  // Never; off used to mean asking only while the tab worked.
+  (p) => {
+    if (p.confirmClose === false) p.closeAsk = "working";
+    delete p.confirmClose;
+  },
+  // 5 → 6 (v0.8): the question about compact rows is gone.
+  (p) => { delete p.askCompact; },
 ];
+const PAGE_VERSION = PAGE_FIRST + PAGE_STEPS.length;
 function upgradePage(saved) {
-  const p = { ...saved };
-  for (let v = p.version || 0; v < PAGE_STEPS.length; v++) PAGE_STEPS[v](p);
-  p.version = Math.max(p.version || 0, PAGE_STEPS.length);
+  // None yet, or from before v0.7.0: the defaults.
+  const p = (saved?.version || 0) < PAGE_FIRST ? {} : { ...saved };
+  for (let v = p.version || PAGE_VERSION; v < PAGE_VERSION; v++) PAGE_STEPS[v - PAGE_FIRST](p);
+  p.version = Math.max(p.version || 0, PAGE_VERSION);
   return { ...PAGE_DEFAULTS, ...p };
 }
 let page = upgradePage((() => { try { return JSON.parse(store.get("mux.page") || "{}"); } catch { return {}; } })());
-let saving = null; // a settings save waiting to go out
-
-// Before v0.5 the page kept its choices in this browser only.
-function oldPageSettings() {
-  const old = {};
-  if (store.get("mux.theme")) old.theme = store.get("mux.theme");
-  if (store.get("mux.termTheme")) old.termTheme = store.get("mux.termTheme") === "tokyo-night" ? "tokyo" : store.get("mux.termTheme");
-  if (store.get("mux.lastArgs")) old.newArgs = store.get("mux.lastArgs");
-  const flags = [store.get("mux.skip") === "1" && FLAGS[0], store.get("mux.chrome") === "1" && FLAGS[1]].filter(Boolean);
-  if (flags.length) old.newFlags = flags;
-  return old;
-}
+let saving = null; // the settings changed here that the hub hasn't confirmed yet
+let saveTimer = 0;
 
 function setPage(patch) {
   page = { ...page, ...patch };
@@ -105,15 +123,20 @@ function setPage(patch) {
   saveSettings({});
 }
 
-// saveSettings sends the hub every setting at once, a moment after the last
-// change.
+// saveSettings sends the hub the settings changed here, a moment after the
+// last change: only those, so what another window or the hub itself changed
+// meanwhile stays (PUT /hub/settings changes the fields it names). The
+// page's own settings go whole. Until the hub has answered, its state
+// doesn't overwrite them here.
 function saveSettings(patch) {
   hubSettings = { ...(hubSettings || {}), ...patch, page };
-  clearTimeout(saving);
-  saving = setTimeout(async () => {
-    saving = null;
-    if (!hubSettings.everyDays) return; // the hub's settings haven't come yet
-    await request("PUT", "/hub/settings", hubSettings).catch((err) => say(err.message));
+  saving = { ...saving, ...patch };
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    const sent = saving;
+    if (!hubSettings.everyDays) { saving = null; return; } // the hub's settings haven't come yet
+    await request("PUT", "/hub/settings", { ...sent, page }).catch((err) => say(err.message));
+    if (saving === sent) saving = null; // else a change made meanwhile goes next
   }, 300);
 }
 
@@ -198,8 +221,8 @@ const api = (env, method, path, body) => request(method, `/env/${encodeURICompon
 
 // streamLines POSTs to url and hands each JSON line of the answer to onMsg
 // as it comes.
-async function streamLines(url, onMsg) {
-  const res = await fetch(url, { method: "POST" });
+async function streamLines(url, onMsg, body) {
+  const res = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { method: "POST" });
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || res.statusText);
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = "";
@@ -223,36 +246,49 @@ function ago(ts) {
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   return `${Math.floor(s / 86400)}d`;
 }
-// dayAndTime says when a time was: "today at 14:20", "yesterday at 9:05", or the date.
+// dayAndTime says when a time was: "today, 14:20", "yesterday, 9:05", or the date.
+// shortWhen is a time of today ("14:20"), or a day ("3 Dec").
+function shortWhen(ts) {
+  const d = new Date(ts);
+  return new Date().toDateString() === d.toDateString()
+    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
+    : d.toLocaleDateString([], { day: "numeric", month: "short" });
+}
 function dayAndTime(ts) {
   const d = new Date(ts);
   const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ts).setHours(0, 0, 0, 0)) / 86400000);
-  if (days === 0) return `today at ${time}`;
-  if (days === 1) return `yesterday at ${time}`;
-  return `${d.toLocaleDateString([], { month: "short", day: "numeric" })} at ${time}`;
+  if (days === 0) return `today, ${time}`;
+  if (days === 1) return `yesterday, ${time}`;
+  return `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const home = (p) => String(p || "").replace(/^\/(Users|home)\/[^/]+/, "~");
 const base = (p) => String(p || "").replace(/[/\\]+$/, "").split(/[/\\]/).pop();
-const waiting = (t) => t.status === "needs-you" || (t.status === "ready" && t.unseen);
+// waiting: the tab waits for you. A terminal never does: its finished
+// commands show in the tree only.
+const waiting = (t) => claudeLike(t) && (t.status === "needs-you" || (t.status === "ready" && t.unseen));
+// seenNot: finished, or changed, while you looked elsewhere (a green halo);
+// a browser tab whose page reloaded by itself (a dev server) counts too.
+const seenNot = (t) => (t.unseen && (t.status === "ready" || t.status === "idle")) || (t.kind === "browser" && !!views.get(t.key)?.fresh);
 const tab = (key) => tabs.find((t) => t.key === key);
-const env = (name) => envs.find((e) => e.name === name);
+const env = (envId) => envs.find((e) => e.id === envId);
+// envName is an environment's name, for the text that shows it.
+const envName = (envId) => env(envId)?.name || envId;
 const dead = (t) => t.status === "exited" || t.status === "stopped";
 // backendOf is an environment's backend state, once its backend has sent one.
-const backendOf = (name) => env(name)?.backend;
-const sessionsOf = (name) => backendOf(name)?.sessions || [];
-const groupsIn = (name) => backendOf(name)?.groups || [];
-const groupOf = (name, id) => groupsIn(name).find((g) => g.id === id);
-// dotClass is a tab's dot: its status, and the ring of "look at me" when it
-// finished and hasn't been seen (needs-you has its ring by status).
-const dotClass = (t) => (t.status === "ready" && t.unseen ? "ready unseen" : t.status);
-const rank = (t) => (t.status === "needs-you" ? 0 : t.status === "ready" && t.unseen ? 1 : 2);
-const hasClaude = (name) => !!backendOf(name)?.claude?.path;
-const canStart = (name) => env(name)?.state === "connected" && hasClaude(name);
-// health: ok (connected, with claude), problem (failed, or no claude) or connecting.
+const backendOf = (envId) => env(envId)?.backend;
+const sessionsOf = (envId) => backendOf(envId)?.sessions || [];
+const groupsIn = (envId) => backendOf(envId)?.groups || [];
+const groupOf = (envId, id) => groupsIn(envId).find((g) => g.id === id);
+const hasClaude = (envId) => !!backendOf(envId)?.claude?.path;
+// canStart: the environment can start a tab of kind; only a Claude tab
+// needs claude.
+const canStart = (envId, kind = "claude") => env(envId)?.state === "connected" && (kind !== "claude" || hasClaude(envId));
+// health: ok (connected), problem (failed) or connecting. A missing claude
+// isn't the environment's problem: it is asked about when a Claude tab starts.
 function health(e) {
-  if (e.state === "connected") return backendOf(e.name) && !hasClaude(e.name) ? "problem" : "ok";
+  if (e.state === "connected") return "ok";
   return e.state === "failed" ? "problem" : "connecting";
 }
 // envMeta is an environment's details, for its name's hover.
@@ -271,21 +307,19 @@ function kindLabel(e) {
 // envWord is the state beside the dot, only when something is wrong; a
 // folded environment shows it, an open one says it in its note.
 function envWord(e) {
-  if (e.state === "failed") return "disconnected";
-  if (e.state === "connected" && backendOf(e.name) && !hasClaude(e.name)) return "no claude";
-  return "";
+  return e.state === "failed" ? "disconnected" : "";
 }
 const CHEVRON = `<svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`;
 const PLUG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5"/></svg>`;
 // A tab with a startup message shows ↻.
 // The text a startup message starts with when it is switched on empty.
 const DEFAULT_STARTUP = "You were restarted, and whatever ran in the background (shells, watchers, servers) is gone. Continue the work, if any.";
-const hasStartup = (t) => t.resume === "custom" && t.resumeMessage;
+const hasStartup = (t) => t.startupMessage?.enabled && t.startupMessage.message;
 
 // ---------- the tree ----------
 // An environment holds groups and tabs, a group the same, to any depth, in
 // one order (each node's parent and order key, from its backend). Folding
-// is per browser: "env:<env>" and "g:<env>/<group id>".
+// is per browser: "env:<environment id>" and "g:<environment id>/<group id>".
 const collapsed = new Set((() => { try { return JSON.parse(store.get("mux.collapsed") || "[]"); } catch { return []; } })());
 function setCollapsed(key, shut) {
   shut ? collapsed.add(key) : collapsed.delete(key);
@@ -293,31 +327,31 @@ function setCollapsed(key, shut) {
 }
 const byOrder = (a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0);
 // kids are a container's children in order: {group} or {tab}.
-const kids = (name, parent) => [
-  ...groupsIn(name).filter((g) => (g.parent || "") === parent).map((g) => ({ group: g, order: g.order })),
-  ...tabs.filter((t) => t.env === name && (t.parent || "") === parent).map((t) => ({ tab: t, order: t.order })),
+const kids = (envId, parent) => [
+  ...groupsIn(envId).filter((g) => (g.parent || "") === parent).map((g) => ({ group: g, order: g.order })),
+  ...tabs.filter((t) => t.env === envId && (t.parent || "") === parent).map((t) => ({ tab: t, order: t.order })),
 ].sort(byOrder);
 // tabsUnder lists a container's tabs, all the way down, in tree order.
-const tabsUnder = (name, parent) => kids(name, parent).flatMap((k) => (k.tab ? [k.tab] : tabsUnder(name, k.group.id)));
+const tabsUnder = (envId, parent) => kids(envId, parent).flatMap((k) => (k.tab ? [k.tab] : tabsUnder(envId, k.group.id)));
 // pathOf is the groups from the environment down to parent.
-function pathOf(name, parent) {
+function pathOf(envId, parent) {
   const path = [];
-  for (let g = groupOf(name, parent); g; g = groupOf(name, g.parent || "")) path.unshift(g);
+  for (let g = groupOf(envId, parent); g; g = groupOf(envId, g.parent || "")) path.unshift(g);
   return path;
 }
-const placeOf = (name, parent) => [name, ...pathOf(name, parent).map((g) => g.name)].join(" / ");
+const placeOf = (envId, parent) => [envName(envId), ...pathOf(envId, parent).map((g) => g.name)].join(" / ");
 const crumbOf = (t) => placeOf(t.env, t.parent || "");
 // urgent is what a folded group shows: the most urgent tab's dot inside,
 // ring and all.
 function urgent(list) {
-  for (const [st, has] of [["needs-you", (t) => t.status === "needs-you"], ["ready unseen", (t) => t.status === "ready" && t.unseen],
+  for (const [st, has] of [["needs-you", (t) => t.status === "needs-you"], ["ready unseen", seenNot],
     ["working", (t) => t.status === "working" || t.status === "starting"], ["ready", (t) => t.status === "ready"], ["exited", dead]]) {
     if (list.some(has)) return st;
   }
   return "";
 }
 // The tabs in the order they show, every environment's, folded or not.
-const visual = () => envs.flatMap((e) => tabsUnder(e.name, ""));
+const visual = () => envs.flatMap((e) => tabsUnder(e.id, ""));
 
 // ---------- icon ----------
 // The small mark (assets/icon/svg/icon-small.svg), with a dot when
@@ -336,9 +370,48 @@ function favicon(dot) {
   if ($("favicon").href !== href) $("favicon").href = href;
 }
 
+// ---------- glyphs ----------
+// A tab's glyph: its shape is what it runs, its colour how it is, and a halo
+// of the same shape means "look at me" (docs/redesign, Glyphs.dc.html).
+// Claude is a plain circle of our own (Anthropic's logo is a trademark);
+// terminal and browser are Material Symbols (Apache-2.0), on a 14-unit grid.
+const SHAPES = {
+  claude: "M2.1 7a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0-9.8 0z",
+  terminal: "M2.04 11.67 q-0.35 0 -0.61 -0.26 t-0.26 -0.61 v-7.58 q0 -0.35 0.26 -0.61 t0.61 -0.26 h9.92 q0.35 0 0.61 0.26 t0.26 0.61 v7.58 q0 0.35 -0.26 0.61 t-0.61 0.26 H2.04Zm0 -0.88 h9.92 v-6.36 H2.04 v6.36Zm3.22 -3.18 l-1.21 -1.21 q-0.13 -0.13 -0.12 -0.31 t0.14 -0.31 q0.13 -0.13 0.31 -0.13 t0.31 0.13 l1.52 1.52 q0.13 0.13 0.13 0.31 t-0.13 0.31 L4.68 9.44 q-0.13 0.13 -0.31 0.13 t-0.31 -0.13 q-0.13 -0.13 -0.13 -0.31 t0.13 -0.31 l1.2 -1.21Zm2.32 2.19 q-0.19 0 -0.31 -0.12 T7.15 9.36 q0 -0.19 0.12 -0.31 T7.58 8.93 h2.33 q0.19 0 0.31 0.12 T10.35 9.36 q0 0.19 -0.12 0.31 T9.92 9.8 H7.58Z",
+  browser: "M4.72 12.37 Q3.66 11.91 2.87 11.13 t-1.25 -1.85 Q1.17 8.21 1.17 7 t0.46 -2.27 Q2.09 3.66 2.87 2.87 t1.85 -1.25 Q5.79 1.17 7 1.17 t2.27 0.46 Q10.34 2.09 11.13 2.87 t1.25 1.85 Q12.83 5.79 12.83 7 t-0.46 2.27 Q11.91 10.34 11.13 11.13 t-1.85 1.25 Q8.21 12.83 7 12.83 t-2.27 -0.46ZM6.37 11.94 v-1.2 q-0.51 0 -0.86 -0.38 t-0.35 -0.89 v-0.64 L2.17 5.85 q-0.07 0.29 -0.1 0.58 t-0.03 0.58 q0 1.9 1.23 3.31 T6.37 11.94Zm4.29 -1.57 q0.64 -0.7 0.97 -1.57 T11.96 7 q0 -1.55 -0.85 -2.81 T8.85 2.35 v0.26 q0 0.51 -0.35 0.89 t-0.86 0.38 h-1.27 v1.27 q0 0.25 -0.2 0.41 T5.73 5.72 h-1.21 v1.28 h3.76 q0.25 0 0.41 0.19 t0.16 0.44 v1.85 h0.63 q0.42 0 0.74 0.25 t0.44 0.64Z",
+};
+// look is how a tab's state shows, the same in the sidebar and in Jump: its
+// glyph's colour (a token), halo and dimming, the word for it, and its rank
+// in Jump (needs you, not seen, working or loading, the rest, exited last).
+// The word takes the glyph's colour, or ink where that differs. An exited or
+// closed tab keeps its shape, filled in a dim grey; a glyph is never an
+// outline.
+function look(t) {
+  if (t.status === "needs-you") return { rank: 0, word: "Needs you", color: "needs", halo: "halo" };
+  if (seenNot(t)) return { rank: 1, word: "Done, unseen", color: "ready", halo: "ready-halo" };
+  if (dead(t)) return { rank: 4, word: "Exited", color: "exited-fill", ink: "muted" };
+  if (t.status === "working") return { rank: 2, word: claudeLike(t) ? "Working" : "Running", color: "working" };
+  if (t.status === "starting") return { rank: 2, word: "Starting", color: "working", dim: true };
+  if (t.kind === "browser") return views.get(t.key)?.loading ? { rank: 2, word: "Loading", color: "working" } : { rank: 3, word: "Loaded", color: "muted" };
+  if (t.status === "idle" || !claudeLike(t)) return { rank: 3, word: "Idle", color: "muted" };
+  return { rank: 3, word: "Ready", color: "ready" };
+}
+// glyphKind is the shape a tab shows: a terminal running claude shows
+// Claude's.
+const glyphKind = (t) => (t.kind === "terminal" && t.runsClaude ? "claude" : t.kind);
+// glyph draws a kind's glyph, for a tab t, or plain (a menu's) without one.
+function glyph(kind, t = null) {
+  const l = t ? look(t) : { color: "text2" };
+  const d = SHAPES[t ? glyphKind(t) : kind] || SHAPES.claude;
+  const c = `var(--${l.color})`;
+  const halo = l.halo ? `<path d="${d}" fill="var(--${l.halo})" stroke="var(--${l.halo})" stroke-width="7" stroke-linejoin="round"/>` : "";
+  return `<svg class="glyph${l.dim ? " dim" : ""}" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">${halo}` +
+    `<path fill-rule="evenodd" d="${d}" fill="${c}"/></svg>`;
+}
+
 // ---------- rendering ----------
 let drag = null;          // the tab or group being dragged: {env, id, kind}; renders wait for the drop
-let dragEnv = null;       // the environment being dragged, by its name
+let dragEnv = null;       // the environment being dragged, by its id
 let editing = null;       // the row being renamed: {fid, fresh}; fresh is a new group, which Esc removes
 let lastBadge = null;
 
@@ -369,17 +442,17 @@ function renderList() {
   const focused = document.activeElement?.closest?.(".trow")?.dataset.fid;
   let html = "";
   for (const e of envs) {
-    const fid = "env:" + e.name;
+    const fid = "env:" + e.id;
     const shut = collapsed.has(fid);
     const word = shut ? envWord(e) : "";
     const h = health(e);
     const name = editing?.fid === fid ? renameBox(fid, e.name, "Environment name") : `<span class="ename" title="${esc(envMeta(e))}">${esc(e.name)}</span>`;
-    html += `<div class="envblock" data-env="${esc(e.name)}" role="none">
-      <div class="trow envhead" role="treeitem" aria-level="1" aria-expanded="${!shut}" tabindex="-1" data-fid="${esc(fid)}" data-kind="env" data-env="${esc(e.name)}" data-node="" data-depth="0" data-path=""
+    html += `<div class="envblock" data-env="${esc(e.id)}" role="none">
+      <div class="trow envhead" role="treeitem" aria-level="1" aria-expanded="${!shut}" tabindex="-1" data-fid="${esc(fid)}" data-kind="env" data-env="${esc(e.id)}" data-node="" data-depth="0" data-path=""
         title="Drag to reorder · right-click for actions" draggable="true">
       <button class="chevbtn" data-toggle="${esc(fid)}" tabindex="-1" aria-label="Fold ${esc(e.name)}">${CHEVRON}</button>${name}<span class="kind">${esc(kindLabel(e))}</span>
       <span class="gap"></span>${word ? `<span class="estate">${word}</span>` : ""}${h === "ok" ? "" : `<span class="hdot ${h}" title="${esc(envMeta(e))}"></span>`}</div>`;
-    if (!shut) html += envNote(e) + walk(e.name, "", 1, []);
+    if (!shut) html += envNote(e) + walk(e.id, "", 1, []);
     html += `</div>`;
   }
   html += `<button class="connectrow" data-connect title="An SSH host, a Docker container or a WSL distro">${PLUG}Connect environment</button>`;
@@ -394,21 +467,21 @@ function renderList() {
 }
 
 // walk renders a container's children at depth; path is its groups' ids.
-function walk(name, parent, depth, path) {
+function walk(envId, parent, depth, path) {
   let html = "";
-  for (const k of kids(name, parent)) {
+  for (const k of kids(envId, parent)) {
     if (k.tab) { html += tabRow(k.tab, depth, path); continue; }
     const g = k.group;
-    const fid = "g:" + name + "/" + g.id;
+    const fid = "g:" + envId + "/" + g.id;
     const shut = collapsed.has(fid);
-    const under = shut ? tabsUnder(name, g.id) : [];
+    const under = shut ? tabsUnder(envId, g.id) : [];
     const dot = shut ? urgent(under) : "";
     const label = editing?.fid === fid ? renameBox(fid, g.name, "Group name") : `<span class="gname">${esc(g.name)}</span>`;
-    html += `<div class="trow glabel" role="treeitem" aria-level="${depth + 1}" aria-expanded="${!shut}" tabindex="-1" data-fid="${esc(fid)}" data-kind="group" data-env="${esc(name)}" data-node="${esc(g.id)}" data-parent="${esc(parent)}" data-depth="${depth}" data-path="${esc(path.join("/"))}"
+    html += `<div class="trow glabel" role="treeitem" aria-level="${depth + 1}" aria-expanded="${!shut}" tabindex="-1" data-fid="${esc(fid)}" data-kind="group" data-env="${esc(envId)}" data-node="${esc(g.id)}" data-parent="${esc(parent)}" data-depth="${depth}" data-path="${esc(path.join("/"))}"
       style="padding-left:${pad(depth) - 2}px" title="Drag to move · double-click to rename · right-click for actions" draggable="true">${guides(depth)}
       <button class="chevbtn" data-toggle="${esc(fid)}" tabindex="-1" aria-label="Fold ${esc(g.name)}">${CHEVRON}</button>${label}
       ${shut ? `${dot ? `<span class="dot ${dot}"></span>` : ""}<span class="count">${under.length}</span>` : ""}</div>`;
-    if (!shut) html += walk(name, g.id, depth + 1, [...path, g.id]);
+    if (!shut) html += walk(envId, g.id, depth + 1, [...path, g.id]);
   }
   return html;
 }
@@ -416,12 +489,9 @@ function walk(name, parent, depth, path) {
 // envNote says what's wrong with an environment, if anything, with what
 // can be done about it.
 function envNote(e) {
-  const n = esc(e.name);
+  const n = esc(e.id);
   if (e.state === "failed") return `<div class="envnote problem">${esc(e.error)} · <button class="link" data-env-act="reconnect" data-env="${n}">Reconnect</button></div>`;
   if (e.state === "connecting") return `<div class="envnote">${esc(e.step ? e.step + "…" : "Connecting…")}</div>`;
-  if (backendOf(e.name) && !hasClaude(e.name)) {
-    return `<div class="envnote">No claude · <button class="link" data-env-act="install" data-env="${n}">Install</button> · <button class="link" data-env-act="retry" data-env="${n}">Look again</button></div>`;
-  }
   return "";
 }
 
@@ -429,21 +499,45 @@ function envNote(e) {
 function tabRow(t, depth, path) {
   const fid = "t:" + t.key;
   const cls = ["trow", "tab", selected === t.key && "active", dead(t) && "dead"].filter(Boolean).join(" ");
-  const mark = hasStartup(t) ? `<span class="mark" title="Startup message: ${esc(t.resumeMessage)}">↻</span>` : "";
-  const name = `<span class="name">${esc(t.name)}</span>${mark}`;
+  const mark = hasStartup(t) ? `<span class="mark" title="Startup message: ${esc(t.startupMessage.message)}">↻</span>` : "";
+  const name = editing?.fid === fid ? renameBox(fid, t.name, "Tab name") : `<span class="name">${esc(t.name)}</span>${mark}`;
+  const where = t.kind === "browser" ? pageAddress(t).replace(/^https?:\/\//, "") : home(t.cwd);
   return `<div class="${cls}" role="treeitem" aria-level="${depth + 1}" aria-selected="${selected === t.key}" tabindex="-1" data-fid="${esc(fid)}" data-kind="tab" data-key="${esc(t.key)}" data-env="${esc(t.env)}" data-node="${esc(t.id)}" data-parent="${esc(t.parent || "")}" data-depth="${depth}" data-path="${esc(path.join("/"))}"
-    style="padding-left:${pad(depth) + 4}px" title="${esc(STATUS_TEXT[t.status] || t.status)} for ${ago(t.statusSince)} · ${esc(home(t.cwd))}" draggable="true">${guides(depth)}
-    <span class="dot ${dotClass(t)}"></span><span class="lines"><span class="line1">${name}</span>
-    ${page.tabRows === "one" ? "" : `<span class="cwd">${esc(home(t.cwd))}</span>`}</span></div>`;
+    style="padding-left:${pad(depth) + 4}px" title="${esc(look(t).word)}${t.kind === "browser" ? "" : ` for ${ago(t.statusSince)}`} · ${esc(where)}" draggable="true">${guides(depth)}
+    ${glyph(t.kind, t)}<span class="lines"><span class="line1">${name}</span>
+    ${page.tabRows === "one" ? "" : `<span class="cwd">${esc(where)}</span>`}</span></div>`;
 }
 
 // Above the terminal: the name, where it runs, and … for Tab settings.
+const MORE = `<button class="icon-btn" id="tabMore" title="Tab settings (${MOD}I)" aria-label="Tab settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>`;
+const ICON = (d, extra = "") => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${extra}><path d="${d}"/></svg>`;
 function renderHead() {
   const t = tab(selected);
+  $("head").classList.remove("loading");
   if (!t) { $("head").innerHTML = `<span class="crumb">Pick a tab on the left.</span>`; return; }
-  const crumb = [crumbOf(t), home(t.cwd), t.branch].filter(Boolean).join("  ·  ");
-  $("head").innerHTML = `<span class="tname">${esc(t.name)}</span><span class="crumb" title="${esc(t.cwd)}">${esc(crumb)}</span>
-    <button class="icon-btn" id="tabMore" title="Tab settings (${MOD}I)" aria-label="Tab settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>`;
+  if (t.kind === "browser") { renderPageHead(t); return; }
+  const crumb = [crumbOf(t), home(t.cwd), t.branch, t.kind === "terminal" && t.runsClaude && "claude in a terminal"].filter(Boolean).join("  ·  ");
+  $("head").innerHTML = `<span class="tname">${esc(t.name)}</span><span class="crumb" title="${esc(t.cwd)}">${esc(crumb)}</span>${MORE}`;
+}
+// A browser tab's line: the name, where it is, back, forward, reload (stop
+// while loading), the address (Enter goes), open in the default browser, ….
+function renderPageHead(t) {
+  const v = views.get(t.key);
+  const typing = document.activeElement?.id === "pAddr";
+  if (typing && $("head").dataset.key === t.key) { $("head").classList.toggle("loading", !!v?.loading); syncNav(v); return; }
+  $("head").dataset.key = t.key;
+  $("head").classList.toggle("loading", !!v?.loading);
+  $("head").innerHTML = `<span class="tname">${esc(t.name)}</span><span class="crumb short">${esc(crumbOf(t))}</span>
+    <button class="icon-btn pnav" id="pBack" title="Back (${MOD}[)" aria-label="Back">${ICON("m15 18-6-6 6-6")}</button>
+    <button class="icon-btn pnav" id="pFwd" title="Forward (${MOD}])" aria-label="Forward">${ICON("m9 18 6-6-6-6")}</button>
+    <button class="icon-btn pnav" id="pReload" title="${v?.loading ? "Stop" : `Reload (${MOD}R)`}" aria-label="${v?.loading ? "Stop" : "Reload"}">${v?.loading ? ICON("M18 6 6 18M6 6l12 12") : ICON("M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5")}</button>
+    <input class="addr" id="pAddr" value="${esc(pageAddress(t))}" spellcheck="false" autocomplete="off" aria-label="Address">
+    <button class="icon-btn" id="pOut" title="Open in your default browser" aria-label="Open in your default browser">${ICON("M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5")}</button>${MORE}`;
+  syncNav(v);
+}
+function syncNav(v) {
+  if ($("pBack")) $("pBack").disabled = !v?.ready;
+  if ($("pFwd")) $("pFwd").disabled = !v?.ready;
 }
 
 function renderUpdate() {
@@ -520,7 +614,6 @@ function ensureTerm(key) {
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => openLink(uri))); // links in plain text
   term.open(el);
-  // key moves with its environment's name (renameEnvKeys); handlers read it from here.
   const t = { key, term, fit, el, ws: null, closed: false, retry: 0 };
 
   // Shift+Enter: ESC CR, which Claude Code reads as a newline in the prompt.
@@ -594,8 +687,13 @@ function ensureTerm(key) {
 }
 
 // openLink opens a link clicked in a terminal in the browser; in
-// claude-mux's own window the hub opens it.
+// claude-mux's own window the hub opens it. Only http and https links with a
+// host, as the hub's openLink (cmd/hub/links.go): a terminal's output picks
+// its links, and javascript: or file: ones aren't for opening.
 function openLink(uri) {
+  let u = null;
+  try { u = new URL(uri); } catch { /* not a link at all */ }
+  if (!u || (u.protocol !== "http:" && u.protocol !== "https:") || !u.host) { say(`Not a web link: ${uri}`); return; }
   if (window.cmuxOpen) window.cmuxOpen(uri).catch((err) => say(err.message));
   else window.open(uri, "_blank", "noopener");
 }
@@ -657,8 +755,8 @@ function send(t, msg) {
 }
 
 function connect(t) {
-  const { env: name, id } = tab(t.key);
-  const ws = new WebSocket(`ws://${location.host}/env/${encodeURIComponent(name)}/api/sessions/${encodeURIComponent(id)}/term`);
+  const { env: envId, id } = tab(t.key);
+  const ws = new WebSocket(`ws://${location.host}/env/${encodeURIComponent(envId)}/api/sessions/${encodeURIComponent(id)}/term`);
   ws.binaryType = "arraybuffer";
   t.ws = ws;
   ws.onopen = () => {
@@ -677,7 +775,8 @@ function connect(t) {
 }
 
 function exitedLine(t) {
-  setTimeout(() => t.term.write("\r\n\x1b[33mclaude exited. Press Enter to resume.\x1b[0m\r\n"), 50);
+  const text = { terminal: "The shell exited. Press Enter for a new one." }[tab(t.key)?.kind] || "claude exited. Press Enter to resume.";
+  setTimeout(() => t.term.write(`\r\n\x1b[33m${text}\x1b[0m\r\n`), 50);
 }
 
 function dropTerm(key) {
@@ -689,6 +788,132 @@ function dropTerm(key) {
   t.el.remove();
   terms.delete(key);
 }
+
+// ---------- browser tabs ----------
+// A browser tab's page is a frame on the hub's proxy for its origin
+// (internal/hub/browse.go), which reaches the address from the tab's
+// environment. The frame is another origin: the page script the proxy adds
+// to each page tells this window where it is and does back, forward, reload
+// and stop for it (page-agent.js). A frame stays loaded while another tab
+// is shown, as a terminal stays connected.
+function ensureView(key) {
+  let v = views.get(key);
+  if (v) return v;
+  const el = document.createElement("div");
+  el.className = "view";
+  const frame = document.createElement("iframe");
+  frame.title = tab(key)?.name || "page";
+  frame.setAttribute("allow", "clipboard-read; clipboard-write; fullscreen");
+  el.appendChild(frame);
+  $("stage").appendChild(el);
+  v = { key, el, frame, real: "", local: "", href: "", loading: true, ready: false, fresh: false, loads: 0 };
+  views.set(key, v);
+  openPage(key, tab(key)?.url);
+  return v;
+}
+function dropView(key) {
+  const v = views.get(key);
+  if (!v) return;
+  v.el.remove();
+  views.delete(key);
+}
+// openPage points a browser tab's frame at an address of its environment.
+async function openPage(key, url) {
+  const t = tab(key);
+  const v = views.get(key);
+  if (!t || !v || !url) return;
+  v.loading = true;
+  v.href = url;
+  render();
+  try {
+    const { url: local } = await request("POST", "/hub/browse", { env: t.env, url });
+    const real = new URL(url), proxied = new URL(local);
+    v.real = real.origin;
+    v.local = proxied.origin;
+    // An error page drawn earlier (below) would win over src.
+    v.frame.removeAttribute("srcdoc");
+    v.frame.src = local;
+  } catch (err) {
+    v.loading = false;
+    // The frame is white: the light theme's colours, as the proxy's own error page (browse.go).
+    v.frame.srcdoc = `<body style="font:14px system-ui;margin:0;padding:32px;color:#1D2129;background:#FFFFFF">${esc(err.message)}</body>`;
+    render();
+  }
+}
+// pageAddress is the address a browser tab shows: where its page is now, as
+// the environment sees it.
+function pageAddress(t) {
+  const v = views.get(t.key);
+  return v?.href || t.url || "";
+}
+function pageCmd(key, cmd) {
+  const v = views.get(key);
+  if (!v) return;
+  if (cmd === "reload" && !v.ready) { openPage(key, v.href || tab(key)?.url); return; }
+  v.frame.contentWindow?.postMessage({ claudeMux: cmd }, v.local || "*");
+}
+// goTo opens what was typed in the address line; it becomes the tab's
+// address, which it opens next time.
+async function goTo(t, raw) {
+  if (!raw) return;
+  const url = /:\/\//.test(raw) ? raw : "http://" + raw;
+  try {
+    await api(t.env, "PUT", `/api/sessions/${t.id}`, { url });
+    openPage(t.key, url);
+  } catch (err) {
+    say(err.message);
+  }
+}
+// openExternal opens a browser tab's page in the default browser: its real
+// address for this machine, else the proxy's, which reaches the
+// environment while claude-mux runs.
+function openExternal(t) {
+  const v = views.get(t.key);
+  const href = pageAddress(t);
+  const out = env(t.env)?.kind === "local" || !v?.local ? href : href.replace(v.real, v.local);
+  openLink(out);
+}
+// The keys a browser tab's page may press for the window: the ones the page
+// script hands on (page-agent.js), less ⌘W. The script runs inside the page,
+// which can change it or post messages of its own, so what it sends is
+// trusted no further than this: a page can't close a tab, and it presses
+// keys only while it is the selected tab's and has the focus. Written as
+// modifiers, then the key's code: "meta+shift+KeyC".
+const PAGE_MOD = isMac ? "meta" : "ctrl";
+const PAGE_KEYS = new Set([
+  ...["KeyK", "KeyT", "KeyN", "Comma", "KeyI", "KeyR", "BracketLeft", "BracketRight", "Digit1", "Digit2", "Digit3",
+    "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9"].map((code) => `${PAGE_MOD}+${code}`),
+  ...["KeyK", "KeyC", "ArrowUp", "ArrowDown"].map((code) => `${PAGE_MOD}+shift+${code}`),
+  "ctrl+Tab", "ctrl+shift+Tab", "alt+KeyN", "alt+KeyT", "alt+KeyB", "alt+shift+KeyN",
+]);
+const pageKey = (d) => [d.ctrl && "ctrl", d.meta && "meta", d.alt && "alt", d.shift && "shift", String(d.code)].filter(Boolean).join("+");
+// The page script's messages: a key pressed in the page, where the page is,
+// and whether it is loading.
+window.addEventListener("message", (e) => {
+  if (!e.data || (e.data.claudeMux !== "page" && e.data.claudeMux !== "key")) return;
+  const v = [...views.values()].find((x) => x.frame.contentWindow === e.source);
+  if (!v) return;
+  if (e.data.claudeMux === "key") {
+    const d = e.data;
+    if (v.key !== selected || document.activeElement !== v.frame || !PAGE_KEYS.has(pageKey(d))) return;
+    window.dispatchEvent(new KeyboardEvent("keydown", { code: d.code, key: d.key, metaKey: !!d.meta, ctrlKey: !!d.ctrl, altKey: !!d.alt, shiftKey: !!d.shift, cancelable: true }));
+    return;
+  }
+  const loading = e.data.state === "loading";
+  if (v.loading && !loading) {
+    v.loads++;
+    // A page that loaded again by itself while another tab was shown (a dev
+    // server reloaded it) changed while you looked elsewhere.
+    if (v.loads > 1 && selected !== v.key) v.fresh = true;
+  }
+  v.loading = loading;
+  v.ready = true;
+  // The address counts only on the proxy's own origin, so a page can't put
+  // another in the address line (or in Copy address and Open in browser).
+  const href = String(e.data.href || "");
+  if (v.local && (href === v.local || href.startsWith(v.local + "/"))) v.href = v.real + href.slice(v.local.length);
+  render();
+});
 
 function fitSelected() {
   terms.get(selected)?.fit.fit();
@@ -716,10 +941,17 @@ function select(key) {
   for (const g of pathOf(t.env, t.parent || "")) setCollapsed("g:" + t.env + "/" + g.id, false);
   setCollapsed("env:" + t.env, false);
   for (const [k, x] of terms) x.el.classList.toggle("shown", k === key);
+  for (const [k, v] of views) v.el.classList.toggle("shown", k === key);
   $("placeholder").style.display = "none";
-  const term = ensureTerm(key);
-  term.el.classList.add("shown");
-  requestAnimationFrame(() => { claimSize(); term.term.focus(); });
+  if (t.kind === "browser") {
+    const v = ensureView(key);
+    v.el.classList.add("shown");
+    v.fresh = false;
+  } else {
+    const term = ensureTerm(key);
+    term.el.classList.add("shown");
+    requestAnimationFrame(() => { claimSize(); term.term.focus(); });
+  }
   markSeen(key);
   render();
 }
@@ -734,15 +966,6 @@ function step(dir) {
   if (!list.length) return;
   const i = list.findIndex((t) => t.key === selected);
   select(list[(i + dir + list.length) % list.length].key);
-}
-
-// ⌥J: the next tab that waits for you, permission prompts first.
-function jumpWaiting() {
-  const list = visual();
-  const start = Math.max(0, list.findIndex((t) => t.key === selected));
-  const rot = [...list.slice(start + 1), ...list.slice(0, start + 1)];
-  const next = rot.find((t) => t.status === "needs-you") || rot.find((t) => t.status === "ready" && t.unseen);
-  if (next) select(next.key);
 }
 
 // ---------- notifications ----------
@@ -764,6 +987,7 @@ function notifyTransitions() {
       if (term && term.ws?.readyState !== WebSocket.OPEN) { term.retry = 0; connect(term); }
     }
     if (t.status === "exited" && term) exitedLine(term);
+    if (!claudeLike(t)) continue; // a terminal or a page never notifies
     const wanted = { "needs-you": page.notifyNeeds, ready: page.notifyReady }[t.status];
     if (!wanted) continue;
     // Every window sees the change; the first to get here tells.
@@ -781,8 +1005,9 @@ function notifyTransitions() {
 // ---------- the hub's state ----------
 // refresh rebuilds the flat tab list after any state arrived.
 function refresh() {
-  tabs = envs.flatMap((e) => sessionsOf(e.name).map((s) => ({ ...s, env: e.name, key: e.name + "/" + s.id })));
+  tabs = envs.flatMap((e) => sessionsOf(e.id).map((s) => ({ ...s, env: e.id, key: e.id + "/" + s.id })));
   for (const key of [...terms.keys()]) if (!tab(key)) dropTerm(key);
+  for (const key of [...views.keys()]) if (!tab(key)) dropView(key);
   if (selected && !tab(selected)) {
     selected = null;
     $("placeholder").style.display = "";
@@ -818,15 +1043,14 @@ function streamHub() {
     hubStateDir = hub.stateDir || "";
     envs = hub.envs || [];
     update = hub.update;
+    setTimeout(maybeWhatsNew, 0);
     if (!saving) {
       hubSettings = hub.settings;
-      const saved = hub.settings?.page || oldPageSettings();
+      const saved = hub.settings?.page || {};
       page = upgradePage(saved);
       store.set("mux.page", JSON.stringify(page));
       if (!hub.settings?.page || saved.version !== page.version) saveSettings({});
       applyPage();
-      if (page.askCompact && !askingCompact) askCompact();
-      else if (!page.askCompact && askingCompact) { askingCompact = false; $("msgDlg").close(); } // answered in another window
     }
     refresh();
     if ($("setDlg").open && !$("setDlg").contains(document.activeElement?.matches("input, select, textarea") ? document.activeElement : null)) renderSettings();
@@ -837,25 +1061,49 @@ function streamHub() {
 // One form for both. The arguments are one text, the single truth; the
 // frequent flags are checkboxes, each hidden once the text has that flag.
 // New tab asks for a name and a directory; the rest repeats the last tab.
-let dlg = null; // {mode: "new"|"edit", key?, env, parent, after, startup, message, checked: Set, argsOpen, orig?}
+let dlg = null; // {mode: "new"|"edit", kind, key?, env, parent, after, startup, message, checked: Set, argsOpen, orig?}
 
 const words = (s) => s.trim().split(/\s+/).filter(Boolean);
 const typed = (flag) => words($("tArgs").value).includes(flag);
 // splitArgs takes the frequent flags out of a tab's args: checked, the rest.
-function splitArgs(args) {
+function splitArgs(args, kind) {
   const rest = [...(args || [])];
   const checked = new Set();
-  for (const f of FLAGS) {
+  for (const f of flagsOf(kind)) {
     const i = rest.indexOf(f);
     if (i >= 0) { checked.add(f); rest.splice(i, 1); }
   }
   return { checked, rest: rest.join(" ") };
 }
-const dlgFlags = () => FLAGS.filter((f) => dlg.checked.has(f) && !typed(f));
+const dlgFlags = () => flagsOf(dlg.kind).filter((f) => dlg.checked.has(f) && !typed(f));
 const dlgArgs = () => [...dlgFlags(), ...words($("tArgs").value)].join(" ");
 
+// urlHost is an address's host, for a browser tab's name.
+function urlHost(raw) {
+  try { return new URL(/:\/\//.test(raw) ? raw : "http://" + raw).host; } catch { return ""; }
+}
+// whereLocalhost says whose localhost a browser tab's page sees.
+function whereLocalhost(envId) {
+  const e = env(envId);
+  return e?.kind === "local" ? `Opened from ${e.name}, so localhost is ${kindLabel(e)}.` : `Opened from ${envName(envId)}, so localhost is its localhost.`;
+}
+
 function renderDlg() {
-  $("tChecks").innerHTML = FLAGS.filter((f) => !typed(f))
+  const claude = dlg.kind === "claude", browser = dlg.kind === "browser";
+  $("tKinds").hidden = dlg.mode !== "new";
+  $("tabDlg").classList.toggle("new", dlg.mode === "new");
+  $("tKinds").innerHTML = TAB_KINDS.map((k) => `<button type="button" role="radio" data-kind="${k}" aria-checked="${dlg.kind === k}">${glyph(k)}${TAB_KIND_TEXT[k]}</button>`).join("");
+  for (const id of ["tStartupFold", "tArgsFold"]) $(id).hidden = !claude;
+  $("tCwdField").hidden = browser;
+  $("tUrlField").hidden = !browser;
+  $("tShellField").hidden = dlg.kind !== "terminal" || dlg.mode !== "edit";
+  $("tUrlHint").textContent = whereLocalhost(dlg.env);
+  if (dlg.mode === "new") {
+    $("tTitle").textContent = newLabel(dlg.kind);
+    $("tFootNote").textContent = claude ? "Same options as your last Claude tab" : browser ? "" : "Opens your default shell";
+    $("tOk").textContent = browser ? "Open" : "Start";
+  }
+  $("tChecks").innerHTML = flagsOf(dlg.kind).filter((f) => !typed(f))
     .map((f) => `<label><input type="checkbox" data-flag="${esc(f)}" ${dlg.checked.has(f) ? "checked" : ""}>${esc(f)}</label>`).join("");
   $("tArgsSum").hidden = dlg.argsOpen;
   $("tArgsSum").textContent = [...dlgFlags().map((f) => FLAG_SHORT[f]), ...($("tArgs").value.trim() ? [$("tArgs").value.trim()] : [])].join(" · ") || "none";
@@ -864,19 +1112,27 @@ function renderDlg() {
   $("tStartupSw").setAttribute("aria-checked", dlg.startup);
   $("tStartupBtn").setAttribute("aria-expanded", dlg.startup);
   $("tStartup").hidden = !dlg.startup;
-  $("tName").placeholder = base($("tCwd").value) || "named after the folder";
+  $("tName").placeholder = browser ? urlHost($("tUrl").value) || "named after the address" : base($("tCwd").value) || "named after the folder";
   $("tPick").hidden = env(dlg.env)?.kind !== "local";
   if (dlg.mode !== "edit") return;
   // A new directory or new arguments restart claude; the startup message
   // is read at each start, so changing it waits for the next one.
   const t = tab(dlg.key);
   const o = dlg.orig;
-  const dirty = $("tCwd").value.trim() !== o.cwd || dlgArgs() !== o.args;
+  if (browser) {
+    dlg.restart = false;
+    $("tNotice").hidden = true;
+    $("tOk").textContent = $("tUrl").value.trim() !== o.url ? "Save and open" : "Save";
+    return;
+  }
+  const dirty = $("tCwd").value.trim() !== o.cwd || dlgArgs() !== o.args || $("tShell").value.trim() !== o.shell;
   dlg.restart = dirty && t && !dead(t);
   $("tNotice").hidden = !dlg.restart;
+  $("tNoticeText").textContent = claude ? "Saving restarts claude in this tab. The conversation continues where it was."
+    : "Saving restarts the shell in this tab. What runs there now is stopped.";
   $("tOk").textContent = dlg.restart ? "Save and restart" : "Save";
 }
-for (const id of ["tArgs", "tCwd", "tStartup"]) $(id).addEventListener("input", renderDlg);
+for (const id of ["tArgs", "tCwd", "tStartup", "tShell", "tUrl"]) $(id).addEventListener("input", renderDlg);
 $("tChecks").addEventListener("change", (e) => {
   const f = e.target.dataset.flag;
   if (!f) return;
@@ -941,65 +1197,94 @@ function showDlg() {
   $("tabDlg").showModal();
 }
 
-// openNew opens New tab in an environment and container (parent), after a
-// tab there (after); by default next to the selected tab.
-function openNew(at = {}) {
+// openNew opens New tab for a kind (by default the last one made) in an
+// environment and container (parent), after a tab there (after); by default
+// next to the selected tab.
+function openNew(at = {}, kind = page.lastKind || "claude") {
   const sel = tab(selected);
   let where = at.env ? at : sel ? { env: sel.env, parent: sel.parent || "", after: sel.id } : null;
-  if (!where || !canStart(where.env)) {
-    const e = envs.find((x) => canStart(x.name));
-    if (at.env || !e) { say(at.env ? `${at.env} can't start a tab: ${envWord(env(at.env)) || "it isn't connected yet"}.` : "No environment can start a tab yet."); return; }
-    where = { env: e.name, parent: "", after: "" };
+  if (!where || !canStart(where.env, "terminal")) {
+    const e = envs.find((x) => canStart(x.id, "terminal"));
+    if (at.env || !e) { say(at.env ? `${envName(at.env)} can't start a tab: ${envWord(env(at.env)) || "it isn't connected yet"}.` : "No environment can start a tab yet."); return; }
+    where = { env: e.id, parent: "", after: "" };
   }
-  const last = page.lastTab || PAGE_DEFAULTS.lastTab;
-  dlg = { mode: "new", env: where.env, parent: where.parent || "", after: where.after || "", startup: !!last.startup, checked: new Set(last.flags || []), argsOpen: false };
-  $("tTitle").textContent = "New tab";
+  if (kind === "claude" && backendOf(where.env) && !hasClaude(where.env)) {
+    openMissing(where.env, () => openNew(where, kind));
+    return;
+  }
+  dlg = { mode: "new", kind, env: where.env, parent: where.parent || "", after: where.after || "", argsOpen: false };
+  pickKind(kind);
   $("tMeta").textContent = "in " + placeOf(where.env, dlg.parent);
   $("tName").value = "";
-  $("tName").readOnly = false;
-  $("tName").title = "";
   $("tCwd").value = page.lastCwd[where.env] || home(backendOf(where.env)?.defaultCwd || "");
-  $("tStartup").value = last.message || "";
-  $("tArgs").value = last.args || "";
+  // A browser tab starts from the last address opened in that environment.
+  $("tUrl").value = page.lastUrl?.[where.env] || "http://localhost:3000";
+  $("tShell").value = "";
   $("tClose").hidden = true;
   $("tNotice").hidden = true;
-  $("tFootNote").textContent = "Same options as your last tab";
-  $("tOk").textContent = "Start";
   showDlg();
   $("tName").focus();
 }
 
+// pickKind sets New tab to a kind, with the options of its last tab.
+function pickKind(kind) {
+  const last = page.lastTabs?.[kind] || PAGE_DEFAULTS.lastTabs[kind] || { flags: [] };
+  Object.assign(dlg, { kind, startup: !!last.startup, checked: new Set(last.flags || []) });
+  $("tStartup").value = last.message || "";
+  $("tArgs").value = last.args || "";
+}
+$("tKinds").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-kind]");
+  if (!b || b.dataset.kind === dlg.kind) return;
+  pickKind(b.dataset.kind);
+  renderDlg();
+});
+
 function openTabSettings(key) {
   const t = tab(key);
   if (!t) return;
-  const { checked, rest } = splitArgs(t.args);
-  const startup = t.resume === "custom";
-  dlg = { mode: "edit", key, env: t.env, startup, checked, argsOpen: true };
+  const { checked, rest } = splitArgs(t.args, t.kind);
+  const own = t.startupMessage || { enabled: false, message: "" };
+  const startup = own.enabled;
+  dlg = { mode: "edit", kind: t.kind, key, env: t.env, startup, checked, argsOpen: true };
   $("tTitle").textContent = "Tab settings";
-  $("tMeta").textContent = [crumbOf(t), t.claudeSessionId && "session " + t.claudeSessionId.slice(0, 8)].filter(Boolean).join(" · ");
   $("tName").value = t.name;
-  $("tName").readOnly = true;
-  $("tName").title = "Type /rename <name> in the tab to rename it";
   $("tCwd").value = home(t.cwd);
-  $("tStartup").value = t.resumeMessage || "";
+  $("tStartup").value = own.message;
   $("tArgs").value = rest;
-  dlg.orig = { cwd: home(t.cwd), startup, message: (t.resumeMessage || "").trim(), args: dlgArgs() };
+  $("tShell").value = t.shell || "";
+  $("tUrl").value = t.url || "";
+  dlg.orig = { cwd: home(t.cwd), startup, message: own.message.trim(), args: dlgArgs(), shell: t.shell || "", url: t.url || "" };
+  $("tMeta").textContent = [crumbOf(t), TAB_KIND_TEXT[t.kind], t.agentSessionId && "session " + t.agentSessionId.slice(0, 8)].filter(Boolean).join(" · ");
   $("tClose").hidden = false;
   $("tFootNote").textContent = "";
   showDlg();
-  $("tCwd").focus();
+  $("tName").focus();
 }
 
 $("tabForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const message = $("tStartup").value.trim();
   if (dlg.startup && !message) { $("tErr").textContent = "Write the startup message, or turn it off."; return; }
-  const body = { cwd: $("tCwd").value.trim(), args: dlgArgs(), resume: dlg.startup ? "custom" : "off", resumeMessage: $("tStartup").value };
+  const browser = dlg.kind === "browser";
+  if (browser && !$("tUrl").value.trim()) { $("tErr").textContent = "Type the address to open."; return; }
+  const body = browser ? { url: $("tUrl").value.trim() }
+    : { cwd: $("tCwd").value.trim(), args: dlgArgs(), startupMessage: { enabled: dlg.startup, message: $("tStartup").value }, shell: $("tShell").value.trim() };
   try {
     if (dlg.mode === "edit") {
       const t = tab(dlg.key);
       const o = dlg.orig;
-      if (body.cwd !== o.cwd || dlg.startup !== o.startup || message !== o.message || body.args !== o.args) {
+      const newName = $("tName").value.trim();
+      if (newName && newName !== t.name) await renameTab(t, newName);
+      if (browser) {
+        if (body.url !== o.url) {
+          await api(t.env, "PUT", `/api/sessions/${t.id}`, body);
+          openPage(t.key, body.url);
+        }
+        $("tabDlg").close();
+        return;
+      }
+      if (body.cwd !== o.cwd || dlg.startup !== o.startup || message !== o.message || body.args !== o.args || body.shell !== o.shell) {
         if (dlg.restart && t.status === "working" && !(await sure(`Restart ${t.name}?`, "It is working: the turn in progress is cut off. Its conversation continues.", "Save and restart"))) return;
         await api(t.env, "PUT", `/api/sessions/${t.id}`, body);
         if (dlg.restart) await api(t.env, "POST", `/api/sessions/${t.id}/restart`);
@@ -1007,11 +1292,13 @@ $("tabForm").addEventListener("submit", async (e) => {
       $("tabDlg").close();
       return;
     }
-    const name = dlg.env;
-    const s = await api(name, "POST", "/api/sessions", { ...body, name: $("tName").value.trim(), parent: dlg.parent, after: dlg.after });
-    setPage({ lastCwd: { ...page.lastCwd, [name]: body.cwd }, lastTab: { startup: dlg.startup, message: $("tStartup").value, args: $("tArgs").value.trim(), flags: FLAGS.filter((f) => dlg.checked.has(f)) } });
+    const envId = dlg.env;
+    const s = await api(envId, "POST", "/api/sessions", { ...body, kind: dlg.kind, name: $("tName").value.trim(), parent: dlg.parent, after: dlg.after });
+    const lastTabs = { ...page.lastTabs };
+    if (dlg.kind === "claude") lastTabs.claude = { startup: dlg.startup, message: $("tStartup").value, args: $("tArgs").value.trim(), flags: FLAGS.filter((f) => dlg.checked.has(f)) };
+    setPage({ lastTabs, lastKind: dlg.kind, ...(browser ? { lastUrl: { ...page.lastUrl, [envId]: body.url } } : { lastCwd: { ...page.lastCwd, [envId]: body.cwd } }) });
     $("tabDlg").close();
-    added(name, s);
+    added(envId, s);
   } catch (err) {
     $("tErr").textContent = err.message;
   }
@@ -1020,18 +1307,18 @@ $("tCancel").onclick = () => $("tabDlg").close();
 $("tClose").onclick = async () => { const key = dlg.key; $("tabDlg").close(); await closeTab(key); };
 
 // added shows a tab the backend just made, before its state comes round.
-function added(name, s) {
-  const data = backendOf(name);
+function added(envId, s) {
+  const data = backendOf(envId);
   if (data && !data.sessions.some((x) => x.id === s.id)) data.sessions.push(s);
   refresh();
-  select(name + "/" + s.id);
+  select(envId + "/" + s.id);
 }
 
 // duplicate starts a new tab like t, next to it: a new conversation.
 async function duplicate(t) {
   const s = await api(t.env, "POST", "/api/sessions", {
-    name: t.name + " copy", parent: t.parent || "", after: t.id, cwd: t.cwd,
-    args: (t.args || []).join(" "), resume: t.resume || "off", resumeMessage: t.resumeMessage || "",
+    kind: t.kind, name: t.name + " copy", parent: t.parent || "", after: t.id, cwd: t.cwd,
+    args: (t.args || []).join(" "), startupMessage: t.startupMessage || { enabled: false, message: "" }, shell: t.shell || "", url: t.url || "",
   });
   added(t.env, s);
 }
@@ -1081,14 +1368,14 @@ $("hostForm").addEventListener("submit", async (e) => {
 });
 
 // Environment settings: its name, what it is, how it is.
-let envDlgName = "";
-function openEnvSettings(name) {
-  const e = env(name);
+let envDlgId = "";
+function openEnvSettings(envId) {
+  const e = env(envId);
   if (!e) return;
-  envDlgName = name;
+  envDlgId = envId;
   $("eTitle").textContent = "Environment settings";
   $("eMeta").textContent = e.kind === "local" ? KIND_TEXT.local : `${KIND_TEXT[e.kind] || e.kind} ${e.target}`;
-  $("eName").value = name;
+  $("eName").value = e.name;
   $("eName").disabled = e.kind === "local";
   $("eName").title = e.kind === "local" ? "This machine keeps its name" : "";
   $("eRemove").hidden = e.kind === "local";
@@ -1097,14 +1384,14 @@ function openEnvSettings(name) {
   $("envDlg").showModal();
 }
 function renderEnvFacts() {
-  const e = env(envDlgName);
+  const e = env(envDlgId);
   if (!e) { $("envDlg").close(); return; }
-  const c = backendOf(e.name)?.claude;
-  const n = tabs.filter((t) => t.env === e.name).length;
+  const n = tabs.filter((t) => t.env === e.id).length;
   const status = e.state === "connected" ? (e.kind === "local" ? "connected" : `connected · ${e.latency || "<1"} ms`)
     : e.state === "failed" ? `disconnected: ${e.error}` : e.step ? e.step + "…" : "connecting…";
-  const claude = !backendOf(e.name) ? "" : c?.path ? `${esc(c.version || "")} <span class="mono">${esc(home(c.path))}</span>`
-    : `not installed · <button type="button" class="link" data-env-act="install" data-env="${esc(e.name)}">Install</button>`;
+  const c = backendOf(e.id)?.claude;
+  const claude = !backendOf(e.id) ? ""
+    : c?.path ? `<span class="mono">${esc((c.version || "").replace(/\s*\(.*\)$/, ""))} ${esc(home(c.path))}</span>` : "not installed";
   const facts = [["Status", esc(status)], ["Platform", esc((e.platform || "").replace("-", "/"))], ["Claude", claude], ["Tabs", String(n)]];
   $("eFacts").innerHTML = facts.filter(([, v]) => v).map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
 }
@@ -1113,50 +1400,74 @@ $("eFacts").addEventListener("click", (e) => {
   if (b) { $("envDlg").close(); envAct(b.dataset.envAct, b.dataset.env); }
 });
 $("eCancel").onclick = () => $("envDlg").close();
-$("eRemove").onclick = async () => { $("envDlg").close(); await envAct("remove", envDlgName); };
+$("eRemove").onclick = async () => { $("envDlg").close(); await envAct("remove", envDlgId); };
 $("envForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const to = $("eName").value.trim();
   try {
-    if (!$("eName").disabled && to && to !== envDlgName) await renameEnv(envDlgName, to);
+    if (!$("eName").disabled && to && to !== env(envDlgId)?.name) await renameEnv(envDlgId, to);
     $("envDlg").close();
   } catch (err) {
     $("eErr").textContent = err.message;
   }
 });
-async function renameEnv(from, to) {
-  await request("PUT", `/hub/environments/${encodeURIComponent(from)}`, { name: to });
-  renameEnvKeys(from, to);
+// renameEnv changes an environment's name: only its label, as nothing is
+// kept by it.
+async function renameEnv(envId, to) {
+  await request("PUT", `/hub/environments/${encodeURIComponent(envId)}`, { name: to });
 }
 
-// Install, look for claude again, reconnect, remove.
-async function envAct(what, name) {
-  if (what === "retry") { await api(name, "POST", "/api/claude/check").catch((err) => say(err.message)); return; }
+// Reconnect, remove, settings.
+async function envAct(what, envId) {
+  const name = envName(envId);
   if (what === "reconnect") {
-    const n = tabs.filter((t) => t.env === name).length;
+    const n = tabs.filter((t) => t.env === envId).length;
     if (n && !(await sure(`Reconnect ${name}?`, `Its backend starts again: its ${n} tab${n > 1 ? "s are" : " is"} hung up and resumed.`, "Reconnect"))) return;
-    await request("POST", `/hub/environments/${encodeURIComponent(name)}/reconnect`).catch((err) => say(err.message));
+    await request("POST", `/hub/environments/${encodeURIComponent(envId)}/reconnect`).catch((err) => say(err.message));
     return;
   }
   if (what === "remove") {
     if (await sure(`Remove ${name}?`, "It is disconnected and taken off the list. Its tabs are hung up and kept there: connecting it again brings them back.", "Remove")) {
-      await request("DELETE", `/hub/environments/${encodeURIComponent(name)}`).catch((err) => say(err.message));
+      await request("DELETE", `/hub/environments/${encodeURIComponent(envId)}`).catch((err) => say(err.message));
     }
     return;
   }
-  if (what === "settings") { openEnvSettings(name); return; }
-  $("iTitle").textContent = `Install claude on ${name}`;
-  $("iCmd").textContent = backendOf(name)?.claude?.installer || "";
+  if (what === "settings") openEnvSettings(envId);
+}
+
+// openMissing asks to install claude where an environment hasn't got it,
+// the first time a Claude tab starts there, and goes on to New tab (next)
+// once it is.
+function openMissing(envId, next) {
+  const label = TAB_KIND_TEXT.claude;
+  const installer = backendOf(envId)?.claude?.installer || "";
+  const name = envName(envId);
+  $("iTitle").textContent = `${label} isn't installed on ${name}`;
+  const e = env(envId);
+  $("iMeta").textContent = [e?.kind === "local" ? KIND_TEXT.local : `${KIND_TEXT[e?.kind] || e?.kind} ${e?.target || name}`, (e?.platform || "").replace("-", "/")].filter(Boolean).join(" · ");
+  $("iIntro").textContent = installer ? `Install it there to start a ${label} tab; terminal and browser tabs work without it. This runs the official installer:` : `Install it there by hand to start a ${label} tab; terminal and browser tabs work without it.`;
+  $("iCmd").textContent = installer;
+  $("iCmd").hidden = !installer;
+  $("iState").textContent = "Installed it yourself just now? Check again.";
   $("iOut").textContent = "";
   $("iOut").hidden = true;
-  $("iRun").hidden = false;
+  $("iRun").hidden = !installer;
   $("iRun").disabled = false;
-  $("iClose").textContent = "Cancel";
-  $("iState").textContent = "";
+  $("iCheck").hidden = false;
+  const done = () => { $("installDlg").close(); next(); };
+  $("iCheck").onclick = async () => {
+    try {
+      const c = await api(envId, "POST", "/api/claude/check");
+      if (c?.path) done();
+      else $("iState").textContent = `Still no claude on ${name}.`;
+    } catch (err) {
+      $("iState").textContent = err.message;
+    }
+  };
   $("iRun").onclick = async () => {
     $("iRun").disabled = true;
+    $("iCheck").hidden = true;
     $("iOut").hidden = false;
-    $("iOut").textContent = "";
     const started = Date.now();
     const tick = () => { $("iState").textContent = `Installing… ${Math.round((Date.now() - started) / 1000)} s`; };
     tick();
@@ -1164,7 +1475,7 @@ async function envAct(what, name) {
     let result = { error: "the connection to the installer broke" };
     try {
       // The installer's output comes as JSON lines while it runs.
-      await streamLines(`/env/${encodeURIComponent(name)}/api/claude/install`, (msg) => {
+      await streamLines(`/env/${encodeURIComponent(envId)}/api/claude/install`, (msg) => {
         if (msg.out === undefined) { result = msg; return; }
         const out = $("iOut");
         // eslint-disable-next-line no-control-regex -- the terminal escapes are what it strips
@@ -1175,15 +1486,10 @@ async function envAct(what, name) {
       result = { error: err.message };
     }
     clearInterval(timer);
-    const secs = Math.round((Date.now() - started) / 1000);
-    if (result.done) {
-      const c = backendOf(name)?.claude;
-      $("iState").textContent = `Done in ${secs} s${c?.version ? ": " + c.version : ""}. In a new tab there, claude asks you to log in the first time.`;
-    } else {
-      $("iState").textContent = `The installer failed after ${secs} s: ${result.error}`;
-    }
-    $("iRun").hidden = true;
-    $("iClose").textContent = "Close";
+    if (result.done && hasClaude(envId)) { done(); return; }
+    $("iState").textContent = `The installer failed after ${Math.round((Date.now() - started) / 1000)} s: ${result.error || "no claude found afterwards"}`;
+    $("iRun").disabled = false;
+    $("iCheck").hidden = false;
   };
   $("iClose").onclick = () => $("installDlg").close();
   $("installDlg").showModal();
@@ -1196,23 +1502,76 @@ async function applyUpdate() {
     ? `${working.length} tab${working.length > 1 ? "s are" : " is"} working (${working.map((t) => t.name).join(", ")}): the turn${working.length > 1 ? "s" : ""} in progress get${working.length > 1 ? "" : "s"} cut off. Every tab resumes after the restart.`
     : "Every tab is hung up and resumes after the restart.";
   if (!(await sure(`Update to ${update.latest} and restart?`, text, "Update and restart"))) return;
+  installVersion(update.latest);
+}
+$("updatebar").addEventListener("click", (e) => { if (e.target.closest("[data-up=apply]")) applyUpdate(); });
+
+// ---------- what's new ----------
+// After an update, the first window on the new version shows its
+// highlights once; Settings › Updates opens them again. The notes ship
+// inside the build (internal/hub/whatsnew.json).
+const NEWS_ICONS = { browser: SHAPES.browser, term: SHAPES.terminal, claude: SHAPES.claude, bolt: "M7.9 1.2 L3 7.8 H6.4 L5.8 12.8 L11 5.9 H7.5 Z" };
+let newsShown = false; // this window asked already
+function showWhatsNew(after) {
+  const u = update || {};
+  const n = u.whatsNew;
+  if (!n) return;
+  $("nIcon").innerHTML = markSvg(40);
+  $("nTitle").textContent = `What's new in ${n.version.replace(/^v/, "")}`;
+  $("nMeta").textContent = after && u.updatedFrom ? `Updated from ${u.updatedFrom.replace(/^v/, "")} ${dayAndTime(u.updatedAt)} · your tabs kept running` : `claude-mux ${hubVersion}`;
+  $("nBody").innerHTML = n.highlights.slice(0, 3).map((h) => `<div class="hl"><span class="ic"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path fill-rule="evenodd" d="${NEWS_ICONS[h.icon] || NEWS_ICONS.bolt}" fill="var(--accent)"/></svg></span>
+    <span><b>${esc(h.title)}</b><span class="t">${esc(h.text)}</span></span></div>`).join("") + (n.more ? `<div class="more">${esc(n.more)}</div>` : "");
+  const back = after && (u.kept || []).some((k) => k.version === u.updatedFrom) ? u.updatedFrom : "";
+  $("nBack").hidden = !back;
+  $("nBack").innerHTML = back ? `Something broke? <b>Go back to ${esc(back.replace(/^v/, ""))}</b>` : "";
+  $("nBack").dataset.v = back;
+  $("newsDlg").dataset.after = after ? "1" : "";
+  if (!$("newsDlg").open) $("newsDlg").showModal();
+  $("nOk").focus();
+}
+// Once per update: whichever window shows it tells the hub, so the others don't.
+function maybeWhatsNew() {
+  if (newsShown || !update?.showWhatsNew || document.querySelector("dialog[open]")) return;
+  newsShown = true;
+  showWhatsNew(true);
+}
+$("newsDlg").addEventListener("close", () => {
+  if ($("newsDlg").dataset.after) request("POST", "/hub/update/seen").catch(() => {});
+  terms.get(selected)?.term.focus();
+});
+$("nOk").onclick = () => $("newsDlg").close();
+$("nX").onclick = () => $("newsDlg").close();
+$("nAll").onclick = () => openLink(`https://github.com/askolesov/claude-mux/releases/tag/${update?.whatsNew?.version || hubVersion}`);
+$("nBack").onclick = () => {
+  const v = $("nBack").dataset.v;
+  $("newsDlg").close();
+  openSettings("updates");
+  pickedVersion = v;
+  renderSettings();
+};
+
+// installVersion restarts claude-mux on a release of its channel: an
+// update, a release candidate, or going back. On success the hub restarts,
+// and the page reloads when the new one answers.
+async function installVersion(version) {
   let result = { error: "the connection to the hub broke" };
   try {
-    await streamLines("/hub/update/apply", (msg) => { if (!msg.step) result = msg; });
+    await streamLines("/hub/update/install", (msg) => { if (!msg.step) result = msg; }, { version });
   } catch (err) {
     result = { error: err.message };
   }
-  if (result.error) say(`The update failed: ${result.error}`);
-  // On success the hub restarts; the page reloads when the new one answers.
+  if (result.error) say(`Installing ${version} failed: ${result.error}`);
 }
-$("updatebar").addEventListener("click", (e) => { if (e.target.closest("[data-up=apply]")) applyUpdate(); });
 
 // ---------- settings ----------
 // A modal of short sections, one row per setting. Environments are managed
 // in the tree; new tabs repeat the last one.
 let checking = false; // Check now is waiting for its answer
+let listing = false; // the Updates tab is fetching the release list
 
-function openSettings() {
+function openSettings(which = "general") {
+  settingsTab = which;
+  pickedVersion = null;
   renderSettings();
   $("setDlg").showModal();
 }
@@ -1222,20 +1581,32 @@ $("setDlg").addEventListener("close", () => terms.get(selected)?.term.focus());
 const swRow = (label, on, attrs) => `<button type="button" class="srow" role="switch" aria-checked="${!!on}" ${attrs}><span>${label}</span><span class="switch"></span></button>`;
 const pageSw = (key, label) => swRow(label, page[key], `data-page="${key}"`);
 const segOf = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button type="button" data-page-set="${key}" data-v="${v}" aria-pressed="${page[key] === v}">${l}</button>`).join("")}</div>`;
-const sRow = (label, control) => `<div class="srow"><span>${label}</span>${control}</div>`;
+const sRow = (label, control, cls = "") => `<div class="srow ${cls}"><span>${label}</span>${control}</div>`;
 
+let settingsTab = "general";
+let pickedVersion = null; // the release picked in Settings › Updates; null for the channel's latest
+$("sTabs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-stab]");
+  if (!b) return;
+  settingsTab = b.dataset.stab;
+  renderSettings();
+});
 function renderSettings() {
-  const u = update || {};
+  for (const b of $("sTabs").querySelectorAll("[data-stab]")) b.setAttribute("aria-selected", b.dataset.stab === settingsTab);
+  $("sUpDot").hidden = !update?.latest;
+  $("sState").textContent = home(hubStateDir);
+  if (settingsTab === "updates") {
+    // After a start the list is empty until a check: fetch it once here.
+    if (update && !update.dev && !update.listed && !checking && !listing) {
+      listing = true;
+      request("POST", "/hub/update/check").catch(() => {}).finally(() => { listing = false; });
+    }
+    renderUpdates();
+    return;
+  }
   const s = hubSettings || {};
   const startup = s.startupMessage || { enabled: false, message: "" };
-  const days = s.everyDays || 1;
-  let checked = checking ? "checking…" : u.lastCheck ? `checked ${dayAndTime(u.lastCheck)}` : "not checked yet";
-  if (u.dev) checked = "a development build, which doesn't update";
-  else if (u.error && !checking) checked += ` · <span title="${esc(u.error)}">the last check failed</span>`;
   const notifyAsk = !window.cmuxNotify && typeof Notification !== "undefined" && Notification.permission === "default";
-  const checkNow = `<button type="button" class="icon-btn small ${checking ? "spin" : ""}" id="sNow" title="Check now" aria-label="Check now" ${u.dev || u.updating || checking ? "disabled" : ""}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg></button>`;
-  const latest = u.updating ? `<span class="quiet">Updating: ${esc(u.step || "starting")}…</span>`
-    : u.latest ? `<button type="button" class="btn small primary" id="sApply" title="Restarts claude-mux; every tab resumes">Update to ${esc(u.latest)}</button>` : "";
   $("sBody").innerHTML = `
     <div class="ssec">Appearance</div>
     ${sRow("Theme", segOf("theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]]))}
@@ -1244,22 +1615,64 @@ function renderSettings() {
     ${sRow("Terminal font size", `<div class="stepper"><button type="button" data-font="-1" aria-label="Smaller">−</button><span>${page.termSize}</span><button type="button" data-font="1" aria-label="Larger">+</button></div>`)}
     ${sRow("Tab rows", segOf("tabRows", [["two", "Detailed"], ["one", "Compact"]]))}
     <div class="ssec">Tabs</div>
-    ${pageSw("confirmClose", "Ask before closing a tab")}
-    ${swRow("Startup message for every tab", startup.enabled, `id="sStartup"`)}
-    <textarea id="sStartupText" class="stext" rows="2" aria-label="Startup message for every tab"
+    ${closeRow()}
+    ${swRow("Startup message for every Claude tab", startup.enabled, `id="sStartup"`)}
+    <textarea id="sStartupText" class="stext" rows="2" aria-label="Startup message for every Claude tab"
       placeholder="Sent first, before a tab's own, whenever claude starts again in any tab" ${startup.enabled ? "" : "hidden"}>${esc(startup.message || "")}</textarea>
     <div class="ssec">Notifications</div>
     ${pageSw("notifyNeeds", "When a tab needs me")}
     ${pageSw("notifyReady", "When a tab finishes")}
     ${pageSw("notifyAway", "Only while I am in another window")}
     ${notifyAsk ? sRow(`<span class="quiet">This browser asks first</span>`, `<button type="button" class="btn small" id="sAllow">Allow</button>`) : ""}
-    <div class="ssec">Updates</div>
-    <div class="srow every ${s.checkUpdates ? "" : "off"}"><span>Check every</span>
-      <input id="sDays" class="num" type="number" min="1" max="365" value="${days}" aria-label="Days between checks" ${s.checkUpdates ? "" : "disabled"}>
-      <span>${days === 1 ? "day" : "days"}</span><span class="fill"></span>
-      <button type="button" class="switchbtn" role="switch" aria-checked="${!!s.checkUpdates}" aria-label="Check automatically" id="sCheck"><span class="switch"></span></button></div>
-    <div class="srow ver"><span>${esc(hubVersion)}</span><span class="quiet">· ${checked}</span>${u.dev ? "" : checkNow}<span class="fill"></span>${latest}</div>`;
-  $("sState").textContent = home(hubStateDir);
+`;
+}
+
+// Settings › Updates (docs/redesign, Settings*.dc.html), one thing per row:
+// the installed version, the channel, that channel's releases, one button
+// named for what picking one does (Update to, Install for an RC, Go back
+// to; no extra confirmation: the button says it), then automatic checks
+// and how often. The hub says which releases are RCs and which are older.
+const plainVer = (v) => String(v || "").replace(/^v/, "");
+const rcTag = (rc) => (rc ? `<span class="rctag">RC</span>` : "");
+function renderUpdates() {
+  const u = update || {};
+  const s = hubSettings || {};
+  const days = s.everyDays || 1;
+  const rc = u.channel === "rc";
+  const list = u.releases || [];
+  if (!list.some((r) => r.version === pickedVersion)) pickedVersion = null;
+  const pick = list.find((r) => r.version === pickedVersion) || list.find((r) => r.latest) || list[0];
+  let checked = checking ? "checking…" : u.lastCheck ? `checked ${shortWhen(u.lastCheck)}` : "not checked yet";
+  if (u.error && !checking) checked = `<span title="${esc(u.error)}">check failed</span>`;
+  const now = u.updating || checking ? "" : `<button type="button" class="link" id="sNow">Check now</button>`;
+  let action = "";
+  if (u.dev) {
+    action = `<div class="uprow"><span class="quiet">A development build, which doesn't update.</span></div>`;
+  } else if (u.updating) {
+    action = `<div class="uprow"><span class="quiet">${esc(u.step || "Starting")}…</span></div>`;
+  } else if (pick && !pick.installed) {
+    const older = pick.older;
+    const news = pick.url ? ` <button type="button" class="link" data-notes="${esc(pick.url)}">What's new</button>` : "";
+    const [text, label, cls] = older
+      ? [`Restarts on ${esc(plainVer(pick.version))}. Tabs and sessions stay; automatic updates pause.`, `Go back to ${plainVer(pick.version)}`, "amber-line"]
+      : pick.rc ? [`A release candidate, may have rough edges. Restarts the app.${news}`, `Install ${plainVer(pick.version)}`, "primary"]
+        : [`Restarts the app; your tabs keep running.${news}`, `Update to ${plainVer(pick.version)}`, "primary"];
+    action = `<div class="uprow"><span class="${older ? "warn" : "quiet"}">${text}</span><button type="button" class="btn act ${cls}" id="sDo" data-v="${esc(pick.version)}">${esc(label)}</button></div>`;
+  } else if (pick?.installed) {
+    const news = u.whatsNew ? ` <button type="button" class="link" id="sNews">What's new</button>` : "";
+    action = `<div class="uprow"><span class="quiet">${pick.latest ? `You're on the latest ${pick.rc ? "release candidate" : "stable version"}.` : "This is the version you have."}${news}</span></div>`;
+  }
+  const option = (r) => `<option value="${esc(r.version)}" ${r === pick ? "selected" : ""}>${esc(plainVer(r.version))}${r.installed ? " · installed" : r.latest ? " · latest" : ""}</option>`;
+  $("sBody").innerHTML = `
+    <div class="ssec">Version</div>
+    ${sRow("Installed", `<span class="inst"><span class="mono">${esc(plainVer(hubVersion))}</span>${rcTag(list.find((r) => r.installed)?.rc)}${u.dev ? "" : `<span class="quiet">· ${checked}${now ? " ·" : ""}</span>${now}`}</span>`)}
+    ${sRow(`<span>Channel<span class="sub">${rc ? "All releases, RCs included" : "Stable releases only"}</span></span>`,
+    `<div class="seg" role="radiogroup" aria-label="Channel">${[["stable", "Stable"], ["rc", "Release candidate"]].map(([c, l]) => `<button type="button" role="radio" data-channel="${c}" aria-checked="${(rc ? "rc" : "stable") === c}">${l}</button>`).join("")}</div>`, "tall")}
+    ${list.length ? sRow(`<label for="sVer">Version</label>`, `<select id="sVer" ${u.updating ? "disabled" : ""}>${list.map(option).join("")}</select>`, "mid") : ""}
+    ${action}
+    <div class="ssec">Automatic updates</div>
+    ${swRow("Check for updates automatically", !!s.checkUpdates, `id="sCheck"`)}
+    ${sRow("How often", `<div class="seg ${s.checkUpdates ? "" : "off"}" role="radiogroup" aria-label="How often">${[[1, "Daily"], [7, "Weekly"]].map(([d, l]) => `<button type="button" role="radio" data-days="${d}" aria-checked="${(days >= 7 ? 7 : 1) === d}" ${s.checkUpdates ? "" : "disabled"}>${l}</button>`).join("")}</div>`, s.checkUpdates ? "" : "off")}`;
 }
 
 $("sBody").addEventListener("click", async (e) => {
@@ -1287,7 +1700,15 @@ $("sBody").addEventListener("click", async (e) => {
     setTimeout(renderSettings, 150); // the hub's message with the result comes first
     return;
   }
-  if (t.closest("#sApply")) { $("setDlg").close(); applyUpdate(); }
+  const days = t.closest("[data-days]");
+  if (days) { saveSettings({ everyDays: Number(days.dataset.days) }); renderSettings(); return; }
+  const notes = t.closest("[data-notes]");
+  if (notes) { openLink(notes.dataset.notes); return; }
+  if (t.closest("#sNews")) { $("setDlg").close(); showWhatsNew(false); return; }
+  const ch = t.closest("[data-channel]");
+  if (ch) { pickedVersion = null; saveSettings({ channel: ch.dataset.channel }); renderSettings(); return; }
+  const go = t.closest("#sDo");
+  if (go) { $("setDlg").close(); installVersion(go.dataset.v); }
 });
 $("sLog").onclick = () => request("POST", "/hub/open-log").catch((err) => say(err.message));
 // The global startup message saves as it is typed (saveSettings waits for a pause).
@@ -1297,10 +1718,8 @@ $("sBody").addEventListener("input", (e) => {
 $("sBody").addEventListener("change", (e) => {
   const t = e.target;
   if (t.id === "sTerm") setPage({ termTheme: t.value });
-  if (t.id === "sDays") {
-    const days = Number(t.value);
-    if (days >= 1 && days <= 365) { saveSettings({ everyDays: days }); renderSettings(); }
-  }
+  if (t.id === "sVer") { pickedVersion = t.value; renderSettings(); }
+  if (t.id === "sClose") { setPage({ closeAsk: t.value, closeNeverByAsk: false }); renderSettings(); }
 });
 
 // ---------- jump and move to ----------
@@ -1312,7 +1731,7 @@ function openPalette(mode = "jump", t = null) {
   $("pIn").value = "";
   $("pIn").placeholder = mode === "move" ? `Move ${t.name} to…` : "Jump to a tab, or type > for actions";
   $("pFoot").innerHTML = mode === "move"
-    ? `<span><kbd>↑↓</kbd> move</span><span><kbd>↵</kbd> move here</span><span class="gap"></span><span>Groups in ${esc(t.env)}</span>`
+    ? `<span><kbd>↑↓</kbd> move</span><span><kbd>↵</kbd> move here</span><span class="gap"></span><span>Groups in ${esc(envName(t.env))}</span>`
     : `<span><kbd>↑↓</kbd> move</span><span><kbd>↵</kbd> open</span><span><kbd>${MOD}⌫</kbd> close tab</span><span class="gap"></span><span>Waiting tabs first</span>`;
   $("palette").classList.add("open");
   renderPalette();
@@ -1329,15 +1748,7 @@ function fuzzy(s, q) {
   for (const c of q.toLowerCase()) { i = s.indexOf(c, i); if (i < 0) return false; i++; }
   return true;
 }
-// statusWord is how Jump says a tab's state, in its dot's colour.
-function statusWord(t) {
-  if (t.status === "needs-you") return ["Needs you", "var(--needs)"];
-  if (t.status === "ready" && t.unseen) return ["Done, unseen", "var(--ready)"];
-  if (t.status === "ready") return ["Ready", "var(--ready)"];
-  if (dead(t)) return ["Exited", "var(--muted)"];
-  return [STATUS_TEXT[t.status] || t.status, "var(--working)"];
-}
-const ACTIONS = [["new", "New tab", "⌥N"], ["new-group", "New group", "⇧⌥N"], ["new-window", "New window", MOD + "N"], ["tab-settings", "Tab settings", MOD + "I"], ["settings", "Settings", MOD + ","]];
+const ACTIONS = [["new-claude", "New Claude", NEW_KEYS.claude], ["new-terminal", "New terminal", NEW_KEYS.terminal], ["new-browser", "New browser tab", NEW_KEYS.browser], ["new-group", "New group", GROUP_KEY], ["new-window", "New window", MOD + "N"], ["tab-settings", "Tab settings", MOD + "I"], ["settings", "Settings", MOD + ","]];
 function renderPalette() {
   if (!$("palette").classList.contains("open")) return;
   const raw = $("pIn").value;
@@ -1345,7 +1756,7 @@ function renderPalette() {
   const item = (inner) => `<button class="item ${i === pal.on ? "on" : ""}" data-i="${i++}">${inner}</button>`;
   if (pal.mode === "move") {
     const t = pal.tab;
-    const all = [{ parent: "", label: t.env }];
+    const all = [{ parent: "", label: envName(t.env) }];
     const add = (parent) => { for (const k of kids(t.env, parent)) if (k.group) { all.push({ parent: k.group.id, label: placeOf(t.env, k.group.id) }); add(k.group.id); } };
     add("");
     const q = raw.trim().toLowerCase();
@@ -1358,22 +1769,29 @@ function renderPalette() {
     $("pItems").innerHTML = html || `<div class="empty">No other group here.</div>`;
   } else {
     const actionsOnly = raw.startsWith(">");
-    const q = actionsOnly ? raw.slice(1).trim() : raw.trim();
+    let q = actionsOnly ? raw.slice(1).trim() : raw.trim();
+    // "claude", "term" or "web" first keeps that kind.
+    const first = q.split(/\s+/)[0].toLowerCase();
+    const only = { claude: "claude", term: "terminal", terminal: "terminal", web: "browser", browser: "browser" }[first];
+    if (only) q = q.slice(first.length).trim();
     const vis = visual();
-    const found = actionsOnly ? [] : vis.filter((t) => fuzzy(`${t.name} ${crumbOf(t)} ${t.branch || ""}`, q))
-      .sort((a, b) => rank(a) - rank(b) || vis.indexOf(a) - vis.indexOf(b));
+    const found = actionsOnly ? [] : vis.filter((t) => (!only || t.kind === only) && fuzzy(`${t.name} ${crumbOf(t)} ${t.branch || ""}`, q))
+      .sort((a, b) => look(a).rank - look(b).rank || vis.indexOf(a) - vis.indexOf(b));
     const actions = ACTIONS.filter(([k, l]) => fuzzy(l, q) && (k !== "tab-settings" || selected));
     pal.items = [...found.map((t) => ({ tab: t })), ...actions.map((a) => ({ action: a[0] }))];
     pal.on = Math.min(pal.on, Math.max(0, pal.items.length - 1));
     if (found.length) html += `<div class="sec">Tabs</div>`;
     for (const t of found) {
-      const n = vis.indexOf(t);
-      const [word, colour] = statusWord(t);
-      html += item(`<span class="dot ${dotClass(t)}"></span><span class="name">${esc(t.name)}</span><span class="where">${esc(crumbOf(t))}</span>
-        <span class="st" style="color:${colour}">${word}</span><kbd>${n < 9 ? "⌥" + (n + 1) : ""}</kbd>`);
+      const l = look(t);
+      const where = crumbOf(t) + (t.kind === "terminal" && t.runsClaude ? " · claude in a terminal" : "");
+      html += item(`${glyph(t.kind, t)}<span class="name">${esc(t.name)}</span><span class="where">${esc(where)}</span>
+        <span class="st" style="color:var(--${l.ink || l.color})">${l.word}</span><kbd></kbd>`);
     }
     if (actions.length) html += `<div class="sec">Actions</div>`;
-    for (const [, l, k] of actions) html += item(`<span class="pad"></span><span class="label">${esc(l)}</span><kbd>${k}</kbd>`);
+    for (const [a2, l, k] of actions) {
+      const kind = a2.startsWith("new-") && TAB_KINDS.includes(a2.slice(4)) ? a2.slice(4) : "";
+      html += item(`${kind ? glyph(kind) : `<span class="slot"></span>`}<span class="label">${esc(l)}</span><kbd>${k}</kbd>`);
+    }
     $("pItems").innerHTML = html || `<div class="empty">Nothing matches.</div>`;
   }
   $("pItems").querySelector(".on")?.scrollIntoView({ block: "nearest" });
@@ -1389,7 +1807,7 @@ function runPalette(i) {
     return;
   }
   if (it.tab) { select(it.tab.key); return; }
-  if (it.action === "new") openNew();
+  if (it.action.startsWith("new-") && TAB_KINDS.includes(it.action.slice(4))) openNew({}, it.action.slice(4));
   if (it.action === "new-group") newGroupNear();
   if (it.action === "new-window") newWindow();
   if (it.action === "tab-settings") openTabSettings(selected);
@@ -1418,12 +1836,33 @@ $("pItems").addEventListener("mousemove", (e) => {
 $("palette").addEventListener("pointerdown", (e) => { if (e.target === $("palette")) closePalette(); });
 $("jump").onclick = () => openPalette();
 $("jumpKey").textContent = MOD + "K";
+$("newTab").title = `New tab (${MOD}T), next to the selected tab`;
 $("settings").title = `Settings (${MOD},)`;
 
 // ---------- the sidebar ----------
-$("new2").onclick = $("newTab").onclick = () => openNew();
+$("new2").onclick = () => openNew();
+// + opens a small menu of the kinds; without it, ⌘T makes the last kind
+// and ⌥N, ⌥T, ⌥B a Claude, terminal or browser tab.
+$("newTab").onclick = () => {
+  const r = $("newTab").getBoundingClientRect();
+  openMenu({ x: Math.max(8, r.right - 117), y: r.bottom + 4 }, { kind: "plus" });
+};
 $("settings").onclick = () => openSettings();
-$("head").addEventListener("click", (e) => { if (e.target.closest("#tabMore")) openTabSettings(selected); });
+$("head").addEventListener("click", (e) => {
+  if (e.target.closest("#tabMore")) { openTabSettings(selected); return; }
+  const t = tab(selected);
+  if (t?.kind !== "browser") return;
+  if (e.target.closest("#pBack")) pageCmd(t.key, "back");
+  else if (e.target.closest("#pFwd")) pageCmd(t.key, "forward");
+  else if (e.target.closest("#pReload")) pageCmd(t.key, views.get(t.key)?.loading ? "stop" : "reload");
+  else if (e.target.closest("#pOut")) openExternal(t);
+});
+$("head").addEventListener("keydown", (e) => {
+  if (e.target.id !== "pAddr") return;
+  const t = tab(selected);
+  if (e.key === "Enter" && t) { e.preventDefault(); goTo(t, e.target.value.trim()); e.target.blur(); }
+  if (e.key === "Escape") { e.target.value = pageAddress(t); e.target.blur(); }
+});
 
 $("list").addEventListener("click", (e) => {
   if (e.target.closest(".rename")) return;
@@ -1437,7 +1876,7 @@ $("list").addEventListener("click", (e) => {
 });
 $("list").addEventListener("dblclick", (e) => {
   const row = e.target.closest(".trow");
-  if (row && row.dataset.kind === "group" && !e.target.closest("button")) startRename(row.dataset.fid);
+  if (row && (row.dataset.kind === "group" || row.dataset.kind === "tab") && !e.target.closest("button")) startRename(row.dataset.fid);
 });
 
 function toggle(fid) {
@@ -1447,19 +1886,19 @@ function toggle(fid) {
 
 // newGroup makes a group named "New group" in a container, after a child of
 // it or at its end, then names it in place: Enter keeps it, Esc removes it.
-async function newGroup(name, parent, after = "") {
+async function newGroup(envId, parent, after = "") {
   try {
-    const g = await api(name, "POST", "/api/groups", { name: "New group", parent, after });
-    const data = backendOf(name);
-    if (data && !groupOf(name, g.id)) data.groups = [...(data.groups || []), g];
-    setCollapsed("env:" + name, false);
-    for (const p of pathOf(name, parent)) setCollapsed("g:" + name + "/" + p.id, false);
-    startRename("g:" + name + "/" + g.id, true);
+    const g = await api(envId, "POST", "/api/groups", { name: "New group", parent, after });
+    const data = backendOf(envId);
+    if (data && !groupOf(envId, g.id)) data.groups = [...(data.groups || []), g];
+    setCollapsed("env:" + envId, false);
+    for (const p of pathOf(envId, parent)) setCollapsed("g:" + envId + "/" + p.id, false);
+    startRename("g:" + envId + "/" + g.id, true);
   } catch (err) {
     say(err.message);
   }
 }
-// newGroupNear (⇧⌥N) makes a group next to the focused row in the tree, or
+// newGroupNear makes a group next to the focused row in the tree, or
 // else the selected tab.
 function newGroupNear() {
   const row = document.activeElement?.closest?.("#list .trow");
@@ -1467,14 +1906,14 @@ function newGroupNear() {
   if (row) { newGroup(row.dataset.env, row.dataset.parent || "", row.dataset.node); return; }
   const t = tab(selected);
   if (t) { newGroup(t.env, t.parent || "", t.id); return; }
-  const e = envs.find((x) => backendOf(x.name));
-  if (e) newGroup(e.name, "");
+  const e = envs.find((x) => backendOf(x.id));
+  if (e) newGroup(e.id, "");
 }
 
 // ---------- renaming ----------
-// Groups and environments rename in place; local keeps its name. A tab's
-// name is claude's: /rename typed in the tab is the only way to rename one.
-const canRename = (row) => row.dataset.kind === "group" || (row.dataset.kind === "env" && env(row.dataset.env)?.kind !== "local");
+// Tabs, groups and environments rename in place; local keeps its name. A
+// Claude tab's new name goes to claude as /rename (the backend's Rename).
+const canRename = (row) => row.dataset.kind === "group" || row.dataset.kind === "tab" || (row.dataset.kind === "env" && env(row.dataset.env)?.kind !== "local");
 function startRename(fid, fresh = false) {
   editing = { fid, fresh };
   render();
@@ -1485,12 +1924,15 @@ async function finishRename(input, save) {
   editing = null;
   try {
     if (fid.startsWith("env:")) {
-      const from = fid.slice(4);
-      if (save && to && to !== from) await renameEnv(from, to);
+      const envId = fid.slice(4);
+      if (save && to && to !== env(envId)?.name) await renameEnv(envId, to);
+    } else if (fid.startsWith("t:")) {
+      const t = tab(fid.slice(2));
+      if (save && t && to && to !== t.name) await renameTab(t, to);
     } else {
-      const [name, id] = fid.slice(2).split("/");
-      if (!save && fresh) await api(name, "DELETE", `/api/groups/${id}`);
-      else if (save && to && to !== groupOf(name, id)?.name) await api(name, "PUT", `/api/groups/${id}`, { name: to });
+      const [envId, id] = fid.slice(2).split("/");
+      if (!save && fresh) await api(envId, "DELETE", `/api/groups/${id}`);
+      else if (save && to && to !== groupOf(envId, id)?.name) await api(envId, "PUT", `/api/groups/${id}`, { name: to });
     }
   } catch (err) {
     say(err.message);
@@ -1506,24 +1948,13 @@ $("list").addEventListener("keydown", (e) => {
   if (e.key === "Escape") { e.preventDefault(); finishRename(input, false); }
 });
 $("list").addEventListener("focusout", (e) => { if (e.target.matches?.(".rename") && editing) finishRename(e.target, true); });
-// renameEnvKeys carries what this page keeps by environment name over to
-// the new one: folded rows, the last directory, the open terminals (tab keys
-// start with the name) and the selection.
-function renameEnvKeys(from, to) {
-  for (const k of [...collapsed]) {
-    if (k === "env:" + from) { setCollapsed(k, false); setCollapsed("env:" + to, true); }
-    if (k.startsWith("g:" + from + "/")) { setCollapsed(k, false); setCollapsed("g:" + to + k.slice(2 + from.length), true); }
-  }
-  if (page.lastCwd[from]) {
-    const { [from]: cwd, ...rest } = page.lastCwd;
-    setPage({ lastCwd: { ...rest, [to]: cwd } });
-  }
-  const moved = (key) => (key.startsWith(from + "/") ? to + key.slice(from.length) : key);
-  for (const map of [terms, lastStatus]) {
-    for (const [k, v] of [...map]) if (moved(k) !== k) { map.delete(k); map.set(moved(k), v); }
-  }
-  for (const t of terms.values()) t.key = moved(t.key);
-  if (selected && moved(selected) !== selected) { selected = moved(selected); selection.set(selected); }
+// renameTab names a tab, at once on the page.
+async function renameTab(t, name) {
+  await api(t.env, "PUT", `/api/sessions/${t.id}/name`, { name });
+  t.name = name;
+  const s = sessionsOf(t.env).find((x) => x.id === t.id);
+  if (s) s.name = name;
+  render();
 }
 
 // ---------- moving ----------
@@ -1607,18 +2038,18 @@ $("list").addEventListener("drop", async (e) => {
   if (he) {
     e.preventDefault();
     if (he.dataset.env === dragEnv) return;
-    const names = envs.map((x) => x.name).filter((n) => n !== dragEnv);
-    names.splice(names.indexOf(he.dataset.env) + (dropSide(he, e) === "after" ? 1 : 0), 0, dragEnv);
-    envs = names.map((n) => envs.find((x) => x.name === n));
-    await request("PUT", "/hub/environments/order", { names }).catch((err) => say(err.message));
+    const ids = envs.map((x) => x.id).filter((id) => id !== dragEnv);
+    ids.splice(ids.indexOf(he.dataset.env) + (dropSide(he, e) === "after" ? 1 : 0), 0, dragEnv);
+    envs = ids.map((id) => env(id));
+    await request("PUT", "/hub/environments/order", { ids }).catch((err) => say(err.message));
     return;
   }
   const at = nodeDrop(e);
   if (!at) return;
   e.preventDefault();
-  const { env: name, id } = drag;
+  const { env: envId, id } = drag;
   if (at.into) setCollapsed(at.into.dataset.fid, false);
-  await place(name, id, { parent: at.parent, before: at.before || "", after: at.after || "" });
+  await place(envId, id, { parent: at.parent, before: at.before || "", after: at.after || "" });
 });
 $("list").addEventListener("dragend", () => {
   dragEnv = null;
@@ -1626,19 +2057,9 @@ $("list").addEventListener("dragend", () => {
   clearDrop();
   render();
 });
-async function place(name, id, where) {
-  await api(name, "PUT", `/api/nodes/${id}/place`, where).catch((err) => say(err.message));
+async function place(envId, id, where) {
+  await api(envId, "PUT", `/api/nodes/${id}/place`, where).catch((err) => say(err.message));
 }
-// shift moves a tab or a group one place up or down among its siblings.
-function shift(name, id, dir) {
-  const node = groupOf(name, id) || tabs.find((t) => t.env === name && t.id === id);
-  if (!node) return;
-  const sib = kids(name, node.parent || "").map((k) => (k.group || k.tab).id);
-  const i = sib.indexOf(id);
-  const other = sib[i + dir];
-  if (other) place(name, id, { parent: node.parent || "", before: dir < 0 ? other : "", after: dir > 0 ? other : "" });
-}
-
 // ---------- the tree by keyboard ----------
 // ↑/↓ move, → unfolds or steps in, ← folds or steps out, Enter opens a tab
 // or folds, Home/End, F2 renames, ⌫ deletes a group, the Menu key or ⇧F10
@@ -1680,37 +2101,46 @@ $("list").addEventListener("keydown", (e) => {
 // key or a visible place.
 const targetOf = (row) => ({ kind: row.dataset.kind, key: row.dataset.key, env: row.dataset.env, id: row.dataset.node, fid: row.dataset.fid, row });
 function menuItems(target) {
+  if (target.kind === "plus") return [...TAB_KINDS.map((k) => ["new-" + k, newLabel(k), NEW_KEYS[k], "", k]), null, ["new-group", "New group", GROUP_KEY]];
+  // New Claude, New terminal, with their glyphs.
+  const kinds = (can) => TAB_KINDS.map((k) => can && ["new-" + k, newLabel(k), NEW_KEYS[k], "", k]);
   if (target.kind === "env") {
     const e = env(target.env);
-    const can = canStart(target.env);
-    return [can && ["new-tab", "New tab", "⌥N"], backendOf(target.env) && ["new-group", "New group", "⇧⌥N"], null,
+    return [...kinds(e?.state === "connected"), null, backendOf(target.env) && ["new-group", "New group", GROUP_KEY], null,
       ["env-reconnect", "Reconnect"], ["env-settings", "Environment settings…"],
-      e?.state === "connected" && backendOf(e.name) && !hasClaude(e.name) && ["env-install", "Install claude…"],
       e?.kind !== "local" && null, e?.kind !== "local" && ["env-remove", "Remove environment", "", "danger"]].filter((x) => x !== false && x !== undefined);
   }
   if (target.kind === "group") {
     const shut = collapsed.has(target.fid);
-    return [canStart(target.env) && ["new-tab", "New tab", "⌥N"], ["new-group", "New group", "⇧⌥N"], null,
+    return [...kinds(env(target.env)?.state === "connected"), null, ["new-group", "New group", GROUP_KEY], null,
       ["rename", "Rename", "F2"], ["fold", shut ? "Expand" : "Collapse", shut ? "→" : "←"], null,
       ["delete-group", "Delete group", "⌫", "danger"]].filter((x) => x !== false);
   }
   const t = tab(target.key);
   if (!t) return [];
-  return [["tab-settings", "Tab settings…", MOD + "I"], ["duplicate", "Duplicate", ""], ["move", "Move to…", ""], null,
-    dead(t) ? ["start", "Resume", "↵"] : ["restart", "Restart", ""], ["close", "Close tab", MOD + "W", "danger"]];
+  const head = [["tab-settings", "Tab settings…", MOD + "I"], ["rename", "Rename", "F2"], ["duplicate", "Duplicate", ""], ["move", "Move to…", ""], null];
+  const close = ["close", "Close tab", MOD + "W", "danger"];
+  if (t.kind === "browser") return [...head, ["reload", "Reload", MOD + "R"], ["copy-address", "Copy address", SHIFT_MOD + "C"], ["open-external", "Open in default browser", ""], null, close];
+  if (dead(t)) return [...head, ["start", t.kind === "terminal" ? "Start the shell" : "Resume", "↵"], close];
+  return [...head, ["restart", t.kind === "terminal" ? "Restart shell" : "Restart", ""], close];
 }
 
 let menuFrom = null; // the element that had focus, for Esc
 function closeMenu() {
   if (!$("menu").classList.contains("open")) return;
   $("menu").classList.remove("open");
+  $("newTab").classList.remove("pressed");
 }
 function openMenu(at, target) {
   const menu = $("menu");
   menuFrom = document.activeElement;
   // A menu never starts or ends with a line, nor has two in a row.
   const items = menuItems(target).filter((it, i, all) => it || (i > 0 && all[i - 1] && i < all.length - 1));
-  menu.innerHTML = items.map((it) => it ? `<button role="menuitem" tabindex="-1" data-act="${it[0]}" class="${it[3] || ""}"><span>${esc(it[1])}</span><kbd>${esc(it[2])}</kbd></button>` : `<hr role="separator">`).join("");
+  // An item is [action, label, key, class, glyph kind]; null is a line.
+  // When any item has a glyph, every item keeps its 14 px slot, so the labels line up.
+  const slots = items.some((it) => it?.[4]);
+  menu.classList.toggle("plus", target.kind === "plus");
+  menu.innerHTML = items.map((it) => it ? `<button role="menuitem" tabindex="-1" data-act="${it[0]}" class="${it[3] || ""}">${it[4] ? glyph(it[4]) : slots ? `<span class="slot"></span>` : ""}<span class="lbl">${esc(it[1])}</span><kbd>${esc(it[2])}</kbd></button>` : `<hr role="separator">`).join("");
   menu.onclick = (ev) => {
     const b = ev.target.closest("button[data-act]");
     if (!b) return;
@@ -1718,6 +2148,7 @@ function openMenu(at, target) {
     act(b.dataset.act, target);
   };
   menu.classList.add("open");
+  $("newTab").classList.toggle("pressed", target.kind === "plus");
   const r = menu.getBoundingClientRect();
   menu.style.left = Math.min(at.x, innerWidth - r.width - 8) + "px";
   menu.style.top = Math.min(at.y, innerHeight - r.height - 8) + "px";
@@ -1735,36 +2166,89 @@ $("menu").addEventListener("keydown", (e) => {
   e.preventDefault();
   e.stopPropagation();
 });
+// A row's menu opens under the row, inside the sidebar (docs/redesign).
+const underRow = (el) => {
+  const b = el.getBoundingClientRect();
+  return { x: b.left + Math.min(Number(el.dataset.depth || 0) * INDENT + 18, 28), y: b.bottom - 4 };
+};
 $("list").addEventListener("contextmenu", (e) => {
   const el = e.target.closest(".trow");
   if (!el) return;
   e.preventDefault();
-  openMenu({ x: e.clientX, y: e.clientY }, targetOf(el));
+  openMenu(underRow(el), targetOf(el));
 });
 window.addEventListener("pointerdown", (e) => { if (!e.target.closest("#menu")) closeMenu(); }, true);
 window.addEventListener("blur", closeMenu);
 
-// closeTab closes a tab, asking first when Settings say so, or when it is
-// working: its turn would be cut off.
+// closeTab closes a tab, asking first as Settings › General › Ask before
+// closing a tab says: always, only while the tab is busy, or never.
 async function closeTab(key) {
   const t = tab(key);
   if (!t) return;
-  const why = t.status === "working" ? "It is working: the turn in progress is cut off. " : "";
-  if ((page.confirmClose || why) && !(await sure(`Close ${t.name}?`, `${why}Its claude ends and the tab is removed for good.`, "Close tab"))) return;
+  const busy = t.status === "working" || t.status === "needs-you" || (t.kind === "browser" && views.get(t.key)?.loading);
+  const ask = page.closeAsk === "never" ? false : page.closeAsk === "working" ? busy : true;
+  if (ask && !(await askClose(t, busy))) return;
   await api(t.env, "DELETE", `/api/sessions/${t.id}`).catch((err) => say(err.message));
+}
+
+// closeWhat says what closing a tab does.
+function closeWhat(t, busy) {
+  if (t.kind === "claude") {
+    return (busy ? "Claude is still working here. Closing stops it; " : "Closing stops claude here; ") + "the conversation is kept, so you can resume it later.";
+  }
+  if (t.kind === "terminal") return t.runsClaude ? "Claude is running in this terminal. Closing stops it and the shell." : busy ? "A command is still running here. Closing stops it and the shell." : "Closing ends the shell in this tab.";
+  return "Closing the tab closes its page; the address stays in your history.";
+}
+
+// askClose asks before closing a tab; Don't ask again sets the setting to
+// Never when the tab is closed.
+function askClose(t, busy) {
+  $("cTitle").textContent = `Close ${t.name}?`;
+  $("cText").textContent = closeWhat(t, busy);
+  $("cNever").checked = false;
+  $("cHint").hidden = true;
+  return new Promise((resolve) => {
+    const done = (v) => {
+      if (v && $("cNever").checked) setPage({ closeAsk: "never", closeNeverByAsk: true });
+      $("closeDlg").close();
+      resolve(v);
+    };
+    $("closeForm").onsubmit = (e) => { e.preventDefault(); done(true); };
+    $("cCancel").onclick = () => done(false);
+    $("closeDlg").oncancel = () => resolve(false);
+    $("closeDlg").showModal();
+    $("cOk").focus();
+  });
+}
+$("cNever").addEventListener("change", () => { $("cHint").hidden = !$("cNever").checked; });
+
+// closeRow is Settings' Ask before closing a tab: a picker with a hint,
+// marked while Don't ask again turned it off.
+function closeRow() {
+  const v = page.closeAsk || "always";
+  const marked = v === "never" && page.closeNeverByAsk;
+  const hint = v === "never" ? (marked ? "Off since you chose \u201CDon\u2019t ask again\u201D" : "Never asks") : v === "working" ? "Only when the tab is busy" : "For every tab";
+  const opts = [["always", "Always"], ["working", "Only while working"], ["never", "Never"]].map(([k, l]) => `<option value="${k}" ${k === v ? "selected" : ""}>${l}</option>`).join("");
+  return `<div class="srow tall${marked ? " marked" : ""}"><span><label for="sClose">Ask before closing a tab</label><span class="hint2">${hint}</span></span><select id="sClose">${opts}</select></div>`;
 }
 
 // act runs one action on a target.
 async function act(what, target) {
   const t = target.kind === "tab" ? tab(target.key) : null;
-  const name = t?.env ?? target.env;
+  const envId = t?.env ?? target.env;
   const parent = target.kind === "group" ? target.id : "";
   try {
     if (what === "start") {
-      await api(name, "POST", `/api/sessions/${t.id}/start`);
+      await api(envId, "POST", `/api/sessions/${t.id}/start`);
       terms.get(t.key)?.term.focus();
     } else if (what === "restart") {
-      if (t.status !== "working" || await sure(`Restart ${t.name}?`, "It is working: the turn in progress is cut off. Its conversation continues.", "Restart")) await api(name, "POST", `/api/sessions/${t.id}/restart`);
+      if (t.status !== "working" || await sure(`Restart ${t.name}?`, "It is working: the turn in progress is cut off. Its conversation continues.", "Restart")) await api(envId, "POST", `/api/sessions/${t.id}/restart`);
+    } else if (what === "reload") {
+      pageCmd(t.key, "reload");
+    } else if (what === "copy-address") {
+      copyText(pageAddress(t));
+    } else if (what === "open-external") {
+      openExternal(t);
     } else if (what === "tab-settings") {
       openTabSettings(t.key);
     } else if (what === "duplicate") {
@@ -1778,13 +2262,16 @@ async function act(what, target) {
     } else if (what === "fold") {
       toggle(target.fid);
     } else if (what === "delete-group") {
-      await api(name, "DELETE", `/api/groups/${target.id}`); // what it held moves up; no tab closes
+      await api(envId, "DELETE", `/api/groups/${target.id}`); // what it held moves up; no tab closes
     } else if (what === "new-tab") {
-      openNew({ env: name, parent, after: "" });
+      openNew({ env: envId, parent, after: "" });
+    } else if (what.startsWith("new-") && TAB_KINDS.includes(what.slice(4))) {
+      const at = target.kind === "plus" ? {} : t ? { env: envId, parent: t.parent || "", after: t.id } : { env: envId, parent, after: "" };
+      openNew(at, what.slice(4));
     } else if (what === "new-group") {
-      await newGroup(name, parent);
+      await newGroup(envId, parent);
     } else if (what.startsWith("env-")) {
-      envAct(what.slice(4), name);
+      envAct(what.slice(4), envId);
     }
   } catch (err) {
     say(err.message);
@@ -1796,17 +2283,6 @@ async function act(what, target) {
 function newWindow() {
   if (window.cmuxNewWindow) window.cmuxNewWindow();
   else window.open(location.href, "_blank");
-}
-
-// askCompact offers the compact tab rows once to a page that was on Detailed
-// when they became the default; closing the question keeps Detailed.
-let askingCompact = false;
-async function askCompact() {
-  askingCompact = true;
-  const yes = await sure("Compact tab rows", "Compact is now the recommended layout: each tab takes one row, with only its name. Switch to it? You can change this at any time in Settings › Appearance.", "Switch to Compact", "Keep Detailed");
-  if (!askingCompact) return;
-  askingCompact = false;
-  setPage({ askCompact: undefined, ...(yes ? { tabRows: "one" } : {}) });
 }
 
 // sure and say stand in for confirm and alert, which the app's own window
@@ -1840,6 +2316,8 @@ window.addEventListener("keydown", (e) => {
   const dialog = document.querySelector("dialog[open]");
   if (mod && !e.altKey && e.code === "KeyK") { e.preventDefault(); e.stopPropagation(); $("palette").classList.contains("open") ? closePalette() : openPalette(); return; }
   if (mod && !e.altKey && !e.shiftKey && e.code === "KeyN") { e.preventDefault(); e.stopPropagation(); newWindow(); return; }
+  // ⌘T: a new tab next to this one. A browser keeps Ctrl+T for itself.
+  if (mod && !e.altKey && !e.shiftKey && e.code === "KeyT") { e.preventDefault(); e.stopPropagation(); if (!dialog) openNew(); return; }
   if (mod && !e.altKey && e.code === "Comma") { e.preventDefault(); e.stopPropagation(); if (!dialog) openSettings(); return; }
   // ⌘W closes the selected tab, asking first if Settings say so.
   if (mod && !e.altKey && !e.shiftKey && e.code === "KeyW") {
@@ -1847,6 +2325,29 @@ window.addEventListener("keydown", (e) => {
     if (selected && !dialog) closeTab(selected);
     return;
   }
+  // ⌘1–8 go to that tab and ⌘9 to the last, as in a browser.
+  if (mod && !e.altKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+    e.preventDefault(); e.stopPropagation();
+    const list = visual();
+    const t = e.code === "Digit9" ? list.at(-1) : list[Number(e.code.slice(5)) - 1];
+    if (t && !dialog) select(t.key);
+    return;
+  }
+  // ⌃Tab / ⌃⇧Tab: the next / previous tab.
+  if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === "Tab") {
+    e.preventDefault(); e.stopPropagation();
+    if (!dialog) step(e.shiftKey ? -1 : 1);
+    return;
+  }
+  // A browser tab's keys: reload, back, forward, copy the address.
+  const bt = tab(selected)?.kind === "browser" && !dialog ? tab(selected) : null;
+  if (bt && mod && !e.altKey && !e.shiftKey && e.code === "KeyR") { e.preventDefault(); e.stopPropagation(); pageCmd(bt.key, "reload"); return; }
+  if (bt && mod && !e.altKey && !e.shiftKey && (e.code === "BracketLeft" || e.code === "BracketRight")) {
+    e.preventDefault(); e.stopPropagation();
+    pageCmd(bt.key, e.code === "BracketLeft" ? "back" : "forward");
+    return;
+  }
+  if (bt && mod && e.shiftKey && !e.altKey && e.code === "KeyC") { e.preventDefault(); e.stopPropagation(); copyText(pageAddress(bt)); return; }
   if (mod && !e.altKey && !e.shiftKey && e.code === "KeyI") {
     e.preventDefault(); e.stopPropagation();
     if (selected && !dialog) openTabSettings(selected);
@@ -1856,52 +2357,74 @@ window.addEventListener("keydown", (e) => {
   if (mod && e.shiftKey && !e.altKey && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
     const row = document.activeElement?.closest?.(".trow");
     const t = tab(selected);
-    const name = row && row.dataset.kind !== "env" ? row.dataset.env : t?.env;
+    const envId = row && row.dataset.kind !== "env" ? row.dataset.env : t?.env;
     const id = row && row.dataset.kind !== "env" ? row.dataset.node : t?.id;
-    if (name && id) { e.preventDefault(); e.stopPropagation(); shift(name, id, e.code === "ArrowUp" ? -1 : 1); }
+    if (envId && id) { e.preventDefault(); e.stopPropagation(); shift(envId, id, e.code === "ArrowUp" ? -1 : 1); }
     return;
   }
   if (e.key === "Escape") { closeMenu(); return; }
+  // ⌥N / ⌥T / ⌥B: New Claude / terminal / browser tab next to this one;
+  // ⇧⌥N: a new group. They work without opening the + menu.
   if (!e.altKey || e.metaKey || e.ctrlKey || dialog) return;
-  let handled = true;
-  if (/^Digit[1-9]$/.test(e.code)) {
-    const t = visual()[Number(e.code.slice(5)) - 1];
-    if (t) select(t.key);
-  } else if (e.code === "KeyN") e.shiftKey ? newGroupNear() : openNew();
-  else if (e.code === "KeyJ") jumpWaiting();
-  else if (e.code === "ArrowUp") step(-1);
-  else if (e.code === "ArrowDown") step(1);
-  else handled = false;
-  if (handled) { e.preventDefault(); e.stopPropagation(); }
+  const kind = { KeyN: "claude", KeyT: "terminal", KeyB: "browser" }[e.code];
+  if (!kind) return;
+  e.preventDefault(); e.stopPropagation();
+  if (e.shiftKey) { if (kind === "claude") newGroupNear(); return; }
+  openNew({}, kind);
 }, true);
 
-// The sidebar's right edge drags to resize it; the width is kept per browser.
+// shift moves a tab or a group one place up or down among its siblings.
+function shift(envId, id, dir) {
+  const node = groupOf(envId, id) || tabs.find((t) => t.env === envId && t.id === id);
+  if (!node) return;
+  const sib = kids(envId, node.parent || "").map((k) => (k.group || k.tab).id);
+  const i = sib.indexOf(id);
+  const other = sib[i + dir];
+  if (other) place(envId, id, { parent: node.parent || "", before: dir < 0 ? other : "", after: dir > 0 ? other : "" });
+}
+
+// The sidebar's right edge drags to resize it, 200–480 px, showing the
+// width meanwhile; double-click resets it, ←/→ move it from the keyboard.
+// The width is kept per browser. Content never widens it.
+const SIDE_DEFAULT = 260, SIDE_MIN = 200, SIDE_MAX = 480;
 function setSide(px) {
-  const w = Math.min(600, Math.max(180, Math.round(px)));
+  const w = Math.min(SIDE_MAX, Math.max(SIDE_MIN, Math.round(px)));
   document.body.style.setProperty("--side", w + "px");
+  $("grip").setAttribute("aria-valuenow", w);
+  $("gripW").textContent = w + " px";
   return w;
 }
+function keepSide(w) { store.set("mux.side", String(w)); fitSelected(); }
 {
-  const saved = Number(store.get("mux.side"));
-  if (saved) setSide(saved);
+  setSide(Number(store.get("mux.side")) || SIDE_DEFAULT);
   const grip = $("grip");
   grip.addEventListener("pointerdown", (e) => {
+    if (e.target !== grip) return;
     e.preventDefault();
     grip.setPointerCapture(e.pointerId);
     grip.classList.add("dragging");
+    $("gripW").hidden = false;
     document.body.classList.add("resizing");
   });
   grip.addEventListener("pointermove", (e) => {
     if (grip.hasPointerCapture(e.pointerId)) setSide(e.clientX);
   });
   grip.addEventListener("pointerup", (e) => {
+    if (!grip.hasPointerCapture(e.pointerId)) return;
     grip.releasePointerCapture(e.pointerId);
     grip.classList.remove("dragging");
+    $("gripW").hidden = true;
     document.body.classList.remove("resizing");
-    store.set("mux.side", String(setSide(e.clientX)));
-    fitSelected();
+    keepSide(setSide(e.clientX));
   });
-  grip.addEventListener("dblclick", () => { setSide(248); store.set("mux.side", "248"); fitSelected(); });
+  grip.addEventListener("dblclick", () => keepSide(setSide(SIDE_DEFAULT)));
+  grip.addEventListener("keydown", (e) => {
+    const w = Number(grip.getAttribute("aria-valuenow"));
+    const to = { ArrowLeft: w - 10, ArrowRight: w + 10, Home: SIDE_MIN, End: SIDE_MAX }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    keepSide(setSide(to));
+  });
 }
 
 window.addEventListener("resize", fitSelected);

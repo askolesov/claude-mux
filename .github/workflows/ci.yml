@@ -4,14 +4,19 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A release runs it first, and publishes only when it passes (release.yml).
+  workflow_call:
+
+permissions:
+  contents: read
 
 # scripts/check.sh runs the same checks locally.
 jobs:
   go:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
@@ -24,21 +29,24 @@ jobs:
       # The race detector needs cgo, which the window's packages would need
       # WebKitGTK for; the internals have none of it.
       - run: CGO_ENABLED=1 go test -race ./internal/...
+      # Known vulnerabilities in the code we call, ours or our modules'.
+      # Without cgo, as vet: the runner has no WebKitGTK for the window.
+      - run: CGO_ENABLED=0 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
   lint:
     runs-on: ubuntu-latest
     env:
       CGO_ENABLED: "0"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: golangci/golangci-lint-action@v8
+      - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.14.0
       - run: GOOS=windows golangci-lint run ./...
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -53,8 +61,8 @@ jobs:
       CGO_ENABLED: "1"
       CGO_CXXFLAGS: -Wno-deprecated-literal-operator
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: go vet ./...
@@ -71,8 +79,8 @@ jobs:
     env:
       CGO_ENABLED: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: go vet ./cmd/...
@@ -80,6 +88,6 @@ jobs:
       - run: go test ./cmd/...
       # The window's files for Windows and Linux (cgo, !darwin) are linted
       # only here.
-      - uses: golangci/golangci-lint-action@v8
+      - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.14.0

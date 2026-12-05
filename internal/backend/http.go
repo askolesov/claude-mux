@@ -34,6 +34,7 @@ func NewHandler(m *Manager) http.Handler {
 	api.GET("/events", h.events)
 	api.POST("/sessions", h.create)
 	api.PUT("/sessions/:id", h.configure)
+	api.PUT("/sessions/:id/name", h.rename)
 	api.DELETE("/sessions/:id", h.close)
 	api.POST("/sessions/:id/start", h.start)
 	api.POST("/sessions/:id/restart", h.restart)
@@ -45,6 +46,7 @@ func NewHandler(m *Manager) http.Handler {
 	api.DELETE("/groups/:id", h.deleteGroup)
 	api.PUT("/nodes/:id/place", h.move)
 	api.GET("/dirs", h.dirs)
+	api.GET("/dial", h.dial)
 	api.PUT("/global-message", h.setGlobalMessage)
 	api.POST("/claude/check", h.checkClaude)
 	api.POST("/claude/install", h.installClaude)
@@ -69,6 +71,7 @@ func NewHookHandler(m *Manager, token string) http.Handler {
 		}
 		respond(c, nil, m.ApplyHook(c.Param("id"), p))
 	})
+	cliRoutes(r, m, token)
 	return r
 }
 
@@ -116,18 +119,16 @@ func (h *Handler) events(c *gin.Context) {
 
 func (h *Handler) create(c *gin.Context) {
 	var req struct {
-		Name          string     `json:"name"`
-		Parent        string     `json:"parent"`
-		After         string     `json:"after"` // a child of parent to go after; "" for its end
-		Cwd           string     `json:"cwd"`
-		Args          string     `json:"args"`
-		Resume        ResumeMode `json:"resume"`
-		ResumeMessage string     `json:"resumeMessage"`
+		Kind   Kind   `json:"kind" binding:"required"`
+		Name   string `json:"name"`
+		Parent string `json:"parent"`
+		After  string `json:"after"` // a child of parent to go after; "" for its end
+		optionsRequest
 	}
 	if !bind(c, &req) {
 		return
 	}
-	s, err := h.m.Create(req.Name, req.Parent, req.After, req.Cwd, req.Resume, req.ResumeMessage, strings.Fields(req.Args))
+	s, err := h.m.Create(req.Kind, req.Name, req.Parent, req.After, req.options())
 	if err != nil {
 		respond(c, nil, err)
 		return
@@ -135,18 +136,35 @@ func (h *Handler) create(c *gin.Context) {
 	respond(c, s.View(), nil)
 }
 
+// optionsRequest is a tab's Options as New tab and Tab settings send them:
+// the arguments as one line.
+type optionsRequest struct {
+	Cwd            string         `json:"cwd"`
+	Args           string         `json:"args"`
+	StartupMessage StartupMessage `json:"startupMessage"`
+	Shell          string         `json:"shell"`
+	URL            string         `json:"url"`
+}
+
+func (r optionsRequest) options() Options {
+	return Options{Cwd: r.Cwd, Args: strings.Fields(r.Args), StartupMessage: r.StartupMessage, Shell: r.Shell, URL: r.URL}
+}
+
 // configure takes the tab's settings as Tab settings saves them.
 func (h *Handler) configure(c *gin.Context) {
+	var req optionsRequest
+	if bind(c, &req) {
+		respond(c, nil, h.m.Configure(c.Param("id"), req.options()))
+	}
+}
+
+func (h *Handler) rename(c *gin.Context) {
 	var req struct {
-		Cwd           string     `json:"cwd" binding:"required"`
-		Args          string     `json:"args"`
-		Resume        ResumeMode `json:"resume"`
-		ResumeMessage string     `json:"resumeMessage"`
+		Name string `json:"name" binding:"required"`
 	}
-	if !bind(c, &req) {
-		return
+	if bind(c, &req) {
+		respond(c, nil, h.m.Rename(c.Param("id"), req.Name))
 	}
-	respond(c, nil, h.m.Configure(c.Param("id"), req.Cwd, req.Resume, req.ResumeMessage, strings.Fields(req.Args)))
 }
 
 // saveFile keeps a file dropped or pasted into a tab, and answers its path
@@ -221,7 +239,7 @@ func (h *Handler) setGlobalMessage(c *gin.Context) {
 
 func (h *Handler) checkClaude(c *gin.Context) { respond(c, h.m.CheckClaude(), nil) }
 
-// installClaude runs the official installer, which takes a while, and
+// installClaude runs claude's official installer, which takes a while, and
 // streams its output as it comes. The install goes on if the page goes away.
 func (h *Handler) installClaude(c *gin.Context) {
 	out := stream.NewLines(c)

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>agent-mux what's new</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; min-height: 900px; background: #0F1115; font-family: Inter, system-ui, sans-serif; font-size: 13px; color: #E6E8EC; line-height: 1.4">
+<dc-import name="Main" active-tab="billing-fix" hint-size="100%,900px"></dc-import>
+<div style="position: absolute; inset: 0; background: rgba(6,7,9,0.55); display: flex; justify-content: center; align-items: flex-start; padding: 110px 16px 16px">
+<div role="dialog" aria-label="What's new in agent-mux 0.9.3" style="width: 480px; max-width: 100%; background: #171A20; border: 1px solid #2E3440; border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,0.5)">
+
+<div style="display: flex; align-items: flex-start; gap: 14px; padding: 20px 14px 6px 20px">
+<svg width="40" height="40" viewBox="0 0 64 64" aria-hidden="true" style="flex: none"><rect width="64" height="64" rx="14" fill="#161A21"></rect><rect x="20" y="10" width="34" height="27" rx="5" fill="#2E3542"></rect><rect x="10" y="22" width="36" height="30" rx="5" fill="#0B0D10" stroke="#7AA2F7" stroke-width="4"></rect><path d="M17 31l6 5-6 5" fill="none" stroke="#E6E8EC" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 3px; padding-top: 1px">
+<span style="font-size: 16px; font-weight: 600">What's new in 0.9.3</span>
+<span style="font-size: 12px; color: #8A92A2">Updated from 0.9.2 today, 14:32 · your tabs kept running</span>
+</div>
+<a href="Main.dc.html" aria-label="Close" style="width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: #9098A8"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg></a>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 4px; padding: 14px 20px 6px">
+<sc-for list="{{items}}" as="it" hint-placeholder-count="3">
+<div style="display: flex; gap: 12px; padding: 10px 12px; border-radius: 8px; background: #14171C; border: 1px solid #222731">
+<span style="flex: none; width: 28px; height: 28px; border-radius: 7px; background: #1B2233; display: grid; place-items: center"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path fill-rule="evenodd" d="{{it.d}}" fill="#7AA2F7"></path></svg></span>
+<span style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">{{it.title}}</span><span style="font-size: 12px; color: #9098A8; line-height: 1.45">{{it.text}}</span></span>
+</div>
+</sc-for>
+<div style="font-size: 12px; color: #8A92A2; padding: 8px 2px 0">And 11 fixes, among them: a tab no longer loses its name after a reconnect.</div>
+</div>
+
+<div style="display: flex; align-items: center; gap: 8px; padding: 14px 20px; margin-top: 12px; border-top: 1px solid #252A33">
+<a href="SettingsGoBack.dc.html" style="font-size: 12px; color: #8A92A2; text-decoration: none">Something broke? <span style="color: #AFC6FA">Go back to 0.9.2</span></a>
+<span style="flex: 1"></span>
+<button type="button" style="height: 32px; padding: 0 14px; border-radius: 6px; border: 1px solid #2B313C; background: transparent; color: #E6E8EC; font: inherit; cursor: pointer">All changes</button>
+<a href="Main.dc.html" style="display: grid; place-items: center; height: 32px; padding: 0 18px; border-radius: 6px; background: #7AA2F7; color: #0F1115; font-weight: 600; text-decoration: none">Got it</a>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const P = {
+      browser: 'M4.72 12.37 Q3.66 11.91 2.87 11.13 t-1.25 -1.85 Q1.17 8.21 1.17 7 t0.46 -2.27 Q2.09 3.66 2.87 2.87 t1.85 -1.25 Q5.79 1.17 7 1.17 t2.27 0.46 Q10.34 2.09 11.13 2.87 t1.25 1.85 Q12.83 5.79 12.83 7 t-0.46 2.27 Q11.91 10.34 11.13 11.13 t-1.85 1.25 Q8.21 12.83 7 12.83 t-2.27 -0.46ZM6.37 11.94 v-1.2 q-0.51 0 -0.86 -0.38 t-0.35 -0.89 v-0.64 L2.17 5.85 q-0.07 0.29 -0.1 0.58 t-0.03 0.58 q0 1.9 1.23 3.31 T6.37 11.94Zm4.29 -1.57 q0.64 -0.7 0.97 -1.57 T11.96 7 q0 -1.55 -0.85 -2.81 T8.85 2.35 v0.26 q0 0.51 -0.35 0.89 t-0.86 0.38 h-1.27 v1.27 q0 0.25 -0.2 0.41 T5.73 5.72 h-1.21 v1.28 h3.76 q0.25 0 0.41 0.19 t0.16 0.44 v1.85 h0.63 q0.42 0 0.74 0.25 t0.44 0.64Z',
+      term: 'M2.04 11.67 q-0.35 0 -0.61 -0.26 t-0.26 -0.61 v-7.58 q0 -0.35 0.26 -0.61 t0.61 -0.26 h9.92 q0.35 0 0.61 0.26 t0.26 0.61 v7.58 q0 0.35 -0.26 0.61 t-0.61 0.26 H2.04Zm0 -0.88 h9.92 v-6.36 H2.04 v6.36Zm3.22 -3.18 l-1.21 -1.21 q-0.13 -0.13 -0.12 -0.31 t0.14 -0.31 q0.13 -0.13 0.31 -0.13 t0.31 0.13 l1.52 1.52 q0.13 0.13 0.13 0.31 t-0.13 0.31 L4.68 9.44 q-0.13 0.13 -0.31 0.13 t-0.31 -0.13 q-0.13 -0.13 -0.13 -0.31 t0.13 -0.31 l1.2 -1.21Zm2.32 2.19 q-0.19 0 -0.31 -0.12 T7.15 9.36 q0 -0.19 0.12 -0.31 T7.58 8.93 h2.33 q0.19 0 0.31 0.12 T10.35 9.36 q0 0.19 -0.12 0.31 T9.92 9.8 H7.58Z',
+      bolt: 'M7.9 1.2 L3 7.8 H6.4 L5.8 12.8 L11 5.9 H7.5 Z'
+    };
+    return { items: [
+      { d: P.browser, title: 'Browser tabs keep their place', text: 'Scroll position and form input survive a reload from your dev server.' },
+      { d: P.bolt, title: 'Faster start on SSH hosts', text: 'Tabs on a remote host open in about half the time.' },
+      { d: P.term, title: 'Keys for every new tab', text: '⌥T opens a terminal, ⌥B a browser tab, next to the one you’re in.' }
+    ] };
+  }
+}
+</script>
+</body>
+</html>

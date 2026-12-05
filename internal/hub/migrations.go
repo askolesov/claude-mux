@@ -1,65 +1,49 @@
 package hub
 
 import (
-	"encoding/json"
-	"errors"
-	"os"
-	"path/filepath"
-
 	"github.com/askolesov/claude-mux/internal/migrate"
 )
 
-// hubSteps upgrade hub.json, one version each; dir is where it is. Never
-// remove or change a step once released: add the next one, and a test with
-// a file of the version before it.
-func hubSteps(dir string) []migrate.Step {
-	return []migrate.Step{
-		// 0 → 1: everything before versions (up to v0.6).
-		// - v0.3 kept the update check's fields at the top level.
-		// - Before v0.4 the environments were in environments.json.
-		func(doc map[string]any) error {
-			if _, ok := doc["settings"]; !ok {
-				settings, update := map[string]any{}, map[string]any{}
-				for _, k := range []string{"checkUpdates", "everyDays"} {
-					if v, ok := doc[k]; ok {
-						settings[k] = v
-						delete(doc, k)
-					}
+// hubChain upgrades hub.json, one version each, from version 2, which
+// v0.7.0 wrote. Never remove or change a step once released: add the next
+// one, and a test with a file of the version before it.
+var hubChain = migrate.Chain{First: 2, Steps: []migrate.Step{
+	// 2 → 3: v0.8 keys environments by an id, and a name is only their
+	// label. Each gets an id, local the fixed localID. The page's last
+	// directory and address, which it keeps by environment (lastCwd and
+	// lastUrl in settings.page), move from the names to the ids here rather
+	// than in a step of the page's own: here the names and the ids are in
+	// the same file, so the move is exact and done once, whichever window
+	// opens first.
+	func(doc map[string]any) error {
+		envs := migrate.List(doc, "environments")
+		ids := map[string]string{} // by name
+		for _, e := range envs {
+			id := newEnvID()
+			if e["kind"] == string(KindLocal) {
+				id = localID
+			}
+			e["id"] = id
+			if name, ok := e["name"].(string); ok {
+				ids[name] = id
+			}
+		}
+		migrate.SetList(doc, "environments", envs)
+		settings, _ := doc["settings"].(map[string]any)
+		page, _ := settings["page"].(map[string]any)
+		for _, k := range []string{"lastCwd", "lastUrl"} {
+			byName, ok := page[k].(map[string]any)
+			if !ok {
+				continue
+			}
+			byID := map[string]any{}
+			for name, v := range byName {
+				if id, ok := ids[name]; ok {
+					byID[id] = v
 				}
-				for _, k := range []string{"lastCheck", "skip"} {
-					if v, ok := doc[k]; ok {
-						update[k] = v
-						delete(doc, k)
-					}
-				}
-				if len(settings) > 0 {
-					doc["settings"] = settings
-				}
-				doc["update"] = update
 			}
-			data, err := os.ReadFile(filepath.Join(dir, "environments.json"))
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			var envs []map[string]any
-			if err := json.Unmarshal(data, &envs); err != nil {
-				return err
-			}
-			migrate.SetList(doc, "environments", append(migrate.List(doc, "environments"), envs...))
-			return nil
-		},
-		// 1 → 2: v0.7 gives each tab its own startup message. The resume
-		// default leaves the settings, kept only to upgrade backends.
-		func(doc map[string]any) error {
-			settings, _ := doc["settings"].(map[string]any)
-			if r, ok := settings["resume"]; ok {
-				doc["resumeDefault"] = r
-				delete(settings, "resume")
-			}
-			return nil
-		},
-	}
-}
+			page[k] = byID
+		}
+		return nil
+	},
+}}

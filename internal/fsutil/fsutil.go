@@ -32,6 +32,14 @@ func WriteFile(path string, mode os.FileMode, write func(io.Writer) error) error
 	return os.Rename(f.Name(), path)
 }
 
+// WriteBytes makes path anew with data, by WriteFile.
+func WriteBytes(path string, mode os.FileMode, data []byte) error {
+	return WriteFile(path, mode, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
+}
+
 // CopyFile puts a copy of src at dst, by WriteFile.
 func CopyFile(src, dst string, mode os.FileMode) error {
 	in, err := os.Open(src)

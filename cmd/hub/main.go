@@ -89,12 +89,10 @@ func main() {
 	}
 	stop, err := h.Start(*addr)
 	if err != nil {
-		// The port is taken. If by a hub of another state directory, show its page.
-		if !*headless && answers(url) {
-			window(ctx, url)
-			return
-		}
-		fail(err)
+		// The port is taken, and not by this state directory's hub (the
+		// lock above): whatever answers there isn't known to be claude-mux,
+		// and its page would get the window's bindings.
+		fail(fmt.Errorf("can't serve on %s, which another program (or a claude-mux with another -state) may hold: %w; give another -addr", *addr, err))
 	}
 	go func() { <-h.Restart(); cancel() }() // an update is installed
 	switch {
@@ -117,8 +115,14 @@ func main() {
 	}
 }
 
+// fail says why the hub can't go on, and exits. Started from Finder or
+// Explorer it also says so in a dialog (alert): its log is a file nobody
+// opens, and the app would just not start.
 func fail(err error) {
 	log.Print("claude-mux: ", err)
+	if startedByOS(os.Getenv("TERM"), os.Getppid()) {
+		alert(err.Error())
+	}
 	os.Exit(1)
 }
 

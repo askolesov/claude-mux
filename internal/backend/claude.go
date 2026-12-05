@@ -14,34 +14,40 @@ import (
 	"github.com/askolesov/claude-mux/internal/sysproc"
 )
 
-var errNoClaude = errors.New("claude isn't installed in this environment")
-
-// Claude is what the backend knows about the environment's claude.
+// Claude is what the backend knows about the claude CLI in the environment.
 type Claude struct {
 	Path      string `json:"path"`      // "" when there is none
 	Version   string `json:"version"`   // as `claude --version` prints it
 	Installer string `json:"installer"` // the official install command InstallClaude runs here
 }
 
-// findClaude looks for claude on the PATH, then where the official installer
-// puts it: a non-interactive SSH command often runs without ~/.local/bin on
-// its PATH.
+// errNoClaude says a Claude tab can't start: claude isn't installed here.
+var errNoClaude = errors.New("claude isn't installed in this environment")
+
+// claudePlaces are where claude's official installer puts it, for when it
+// isn't on the PATH: a non-interactive SSH command often runs without
+// ~/.local/bin on its PATH.
+func claudePlaces(home string) []string {
+	exe := ""
+	if runtime.GOOS == "windows" {
+		exe = ".exe"
+	}
+	return []string{filepath.Join(home, ".local", "bin", "claude"+exe), filepath.Join(home, ".claude", "local", "claude"+exe)}
+}
+
+// findClaude looks for claude on the PATH, then where its installer puts it.
 func findClaude() Claude {
 	path, err := exec.LookPath("claude")
 	if err != nil {
 		home, _ := os.UserHomeDir()
-		exe := ""
-		if runtime.GOOS == "windows" {
-			exe = ".exe"
-		}
-		for _, p := range []string{filepath.Join(home, ".local", "bin", "claude"+exe), filepath.Join(home, ".claude", "local", "claude"+exe)} {
+		for _, p := range claudePlaces(home) {
 			if st, err := os.Stat(p); err == nil && !st.IsDir() {
 				path = p
 				break
 			}
 		}
 	}
-	_, installer := installCommand()
+	_, installer := claudeInstaller()
 	if path == "" {
 		return Claude{Installer: installer}
 	}
@@ -51,9 +57,9 @@ func findClaude() Claude {
 	return Claude{Path: path, Version: strings.TrimSpace(string(out)), Installer: installer}
 }
 
-// installCommand is Anthropic's official installer for this platform: the
+// claudeInstaller is claude's official installer for this platform: the
 // command to run and the line it runs, to show.
-func installCommand() (argv []string, line string) {
+func claudeInstaller() (argv []string, line string) {
 	if runtime.GOOS == "windows" {
 		line = "irm https://claude.ai/install.ps1 | iex"
 		return []string{"powershell", "-NoProfile", "-Command", line}, line
@@ -62,11 +68,11 @@ func installCommand() (argv []string, line string) {
 	return []string{"bash", "-c", line}, line
 }
 
-// InstallClaude runs the official installer, passing its output to out as
-// it comes. Then it looks for claude again and starts the tabs that couldn't
-// start without it.
+// InstallClaude runs claude's official installer, passing its output to out
+// as it comes. Then it looks for claude again and starts the tabs that
+// couldn't start without it.
 func (m *Manager) InstallClaude(ctx context.Context, out io.Writer) error {
-	argv, _ := installCommand()
+	argv, _ := claudeInstaller()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	cmd := sysproc.Hide(exec.CommandContext(ctx, argv[0], argv[1:]...))
@@ -77,7 +83,7 @@ func (m *Manager) InstallClaude(ctx context.Context, out io.Writer) error {
 }
 
 // CheckClaude looks for claude again, for one installed by hand, and starts
-// the tabs that couldn't start without it.
+// the Claude tabs that couldn't start without it.
 func (m *Manager) CheckClaude() Claude {
 	c := findClaude()
 	m.mu.Lock()
@@ -85,11 +91,18 @@ func (m *Manager) CheckClaude() Claude {
 	m.mu.Unlock()
 	if c.Path != "" {
 		for _, s := range m.List() {
-			if s.Status == StatusStopped {
+			if s.Kind == KindClaude && s.Status == StatusStopped {
 				_ = m.Start(s.ID)
 			}
 		}
 	}
 	m.changes.Notify()
 	return c
+}
+
+// Claude is what the backend last found of claude here.
+func (m *Manager) Claude() Claude {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.claude
 }

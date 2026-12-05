@@ -1,8 +1,11 @@
 package hub
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -53,11 +56,14 @@ func TestReorder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.envs = append(h.envs, newEnv(EnvConfig{Name: "devbox", Kind: KindSSH, Target: "devbox"}, nil, nil, func() {}))
+	h.envs = append(h.envs, newEnv(EnvConfig{ID: "d3v60x01", Name: "devbox", Kind: KindSSH, Target: "devbox"}, nil, nil, func() {}))
 	if err := h.Reorder([]string{"local"}); err == nil {
 		t.Error("a missing environment was accepted")
 	}
-	if err := h.Reorder([]string{"devbox", "local"}); err != nil {
+	if err := h.Reorder([]string{"devbox", "local"}); err == nil {
+		t.Error("ordered by name")
+	}
+	if err := h.Reorder([]string{"d3v60x01", "local"}); err != nil {
 		t.Fatal(err)
 	}
 	if envs := h.st.get().Environments; len(envs) != 2 || envs[0].Name != "devbox" {
@@ -80,23 +86,136 @@ func TestPageFiles(t *testing.T) {
 	}
 }
 
+// TestPagePolicy checks that the page carries its Content Security Policy,
+// and has nothing the policy would block: no inline script or handler.
+func TestPagePolicy(t *testing.T) {
+	h, err := New(t.TempDir(), Backends{}, Connectors{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7777/", nil))
+	page := rec.Body.String()
+	csp := regexp.MustCompile(`<meta http-equiv="Content-Security-Policy" content="([^"]*)">`).FindStringSubmatch(page)
+	if csp == nil {
+		t.Fatal("no Content-Security-Policy")
+	}
+	for _, want := range []string{"default-src 'self'", "script-src 'self';", "frame-src http://127.0.0.1:*"} {
+		if !strings.Contains(csp[1], want) {
+			t.Errorf("the policy lacks %q: %s", want, csp[1])
+		}
+	}
+	scripts := regexp.MustCompile(`<script(?:\s[^>]*)?>`).FindAllString(page, -1)
+	if len(scripts) == 0 {
+		t.Error("no scripts found")
+	}
+	for _, tag := range scripts {
+		if !strings.Contains(tag, " src=") {
+			t.Errorf("an inline script: %s", tag)
+		}
+	}
+	if on := regexp.MustCompile(`<[^>]*\son[a-z]+=`).FindString(page); on != "" {
+		t.Errorf("an inline handler: %s", on)
+	}
+}
+
 func TestRename(t *testing.T) {
 	h, err := New(t.TempDir(), Backends{}, Connectors{}, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.envs = append(h.envs, newEnv(EnvConfig{Name: "devbox", Kind: KindSSH, Target: "devbox"}, nil, nil, func() {}))
+	h.envs = append(h.envs, newEnv(EnvConfig{ID: "d3v60x01", Name: "devbox", Kind: KindSSH, Target: "devbox"}, nil, nil, func() {}))
 	if err := h.Rename("local", "here"); err == nil {
 		t.Error("renamed local")
 	}
-	if err := h.Rename("devbox", "local"); err == nil {
-		t.Error("took a name in use")
+	if err := h.Rename("devbox", "build-box"); !errors.Is(err, errNoEnv) {
+		t.Errorf("renamed by name: %v", err)
 	}
-	if err := h.Rename("devbox", "build-box"); err != nil {
+	if err := h.Rename("d3v60x01", "build box"); err == nil {
+		t.Error("took a name with a space")
+	}
+	// A name is a label: another environment may have it too.
+	if err := h.Rename("d3v60x01", "local"); err != nil {
 		t.Fatal(err)
 	}
-	if envs := h.st.get().Environments; envs[1].Name != "build-box" || envs[1].Target != "devbox" {
+	if err := h.Rename("d3v60x01", "build-box"); err != nil {
+		t.Fatal(err)
+	}
+	if envs := h.st.get().Environments; envs[1].ID != "d3v60x01" || envs[1].Name != "build-box" || envs[1].Target != "devbox" {
 		t.Errorf("saved %+v", envs)
+	}
+}
+
+// Every environment added gets an id of its own, whatever its name.
+func TestAddGivesIDs(t *testing.T) {
+	c := Connectors{SSH: []string{"false"}} // found, and fails to connect
+	if !slices.Contains(c.Kinds(), KindSSH) {
+		t.Skip("no false to stand in for ssh")
+	}
+	h, err := New(t.TempDir(), Backends{}, c, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := h.Add("devbox", KindSSH, "devbox"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	envs := h.st.get().Environments
+	if len(envs) != 3 || envs[1].ID == "" || envs[1].ID == envs[2].ID || envs[1].ID == localID {
+		t.Errorf("saved %+v", envs)
+	}
+	for _, e := range envs[1:] {
+		if err := h.Remove(e.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// An environment is routed by its id: a rename changes nothing for its
+// backend's API, its terminals' WebSockets among them.
+func TestRoutesByID(t *testing.T) {
+	h, err := New(t.TempDir(), Backends{}, Connectors{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := connectedEnv(t)
+	e.cfg.Kind = KindSSH
+	h.envs = append(h.envs, e)
+	srv := httptest.NewServer(h.Handler())
+	defer srv.Close()
+	call := func(method, path, body string) int {
+		t.Helper()
+		req, err := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	if got := call("GET", "/env/d3v60x01/api/state", ""); got != http.StatusOK {
+		t.Fatalf("by id: %d", got)
+	}
+	if got := call("PUT", "/hub/environments/d3v60x01", `{"name":"build-box"}`); got != http.StatusNoContent {
+		t.Fatalf("rename: %d", got)
+	}
+	if got := call("GET", "/env/d3v60x01/api/state", ""); got != http.StatusOK {
+		t.Errorf("by id after the rename: %d", got)
+	}
+	for _, name := range []string{"devbox", "build-box"} {
+		if got := call("GET", "/env/"+name+"/api/state", ""); got != http.StatusNotFound {
+			t.Errorf("by name %s: %d", name, got)
+		}
+	}
+	if got := call("PUT", "/hub/environments/order", `{"ids":["d3v60x01","local"]}`); got != http.StatusNoContent {
+		t.Errorf("reorder: %d", got)
 	}
 }
 
@@ -152,7 +271,7 @@ func TestStateStream(t *testing.T) {
 		t.Fatalf("first state %+v, %v", got, err)
 	}
 	// A change sends the state again.
-	if err := h.SetSettings(Settings{CheckUpdates: false, EveryDays: 2}); err != nil {
+	if err := h.SetSettings([]byte(`{"everyDays":2}`)); err != nil {
 		t.Fatal(err)
 	}
 	var next struct {
@@ -176,15 +295,55 @@ func TestStartupMessageLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	long := Settings{CheckUpdates: true, EveryDays: 1, StartupMessage: backend.StartupMessage{Enabled: true, Message: strings.Repeat("x", maxStartupMessage+1)}}
-	if err := h.SetSettings(long); err == nil {
+	long := `{"startupMessage":{"enabled":true,"message":"` + strings.Repeat("x", backend.MaxStartupMessage+1) + `"}}`
+	if err := h.SetSettings([]byte(long)); err == nil {
 		t.Error("took a startup message over the limit")
 	}
-	long.StartupMessage.Message = "you were restarted"
-	if err := h.SetSettings(long); err != nil {
+	if err := h.SetSettings([]byte(`{"startupMessage":{"enabled":true,"message":"you were restarted"}}`)); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.st.get().Settings.StartupMessage; got != long.StartupMessage {
+	want := backend.StartupMessage{Enabled: true, Message: "you were restarted"}
+	if got := h.st.get().Settings.StartupMessage; got != want {
 		t.Errorf("stored %+v", got)
+	}
+}
+
+// A window saves only what it changed: what another window or the hub
+// changed meanwhile stays.
+func TestSetSettingsMerges(t *testing.T) {
+	h, err := New(t.TempDir(), Backends{}, Connectors{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(patch string) {
+		t.Helper()
+		if err := h.SetSettings([]byte(patch)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(`{"channel":"rc","everyDays":7,"startupMessage":{"enabled":true,"message":"hi"},"page":{"theme":"dark","termSize":14}}`)
+	h.st.change(func(st *hubState) { st.Settings.CheckUpdates = false }) // going back
+	held := h.st.get().Settings.Page                                     // a copy of the state, as a window's view has
+	set(`{"page":{"theme":"light"}}`)
+	set(`{"startupMessage":{"enabled":false}}`)
+	got := h.st.get().Settings
+	want := Settings{CheckUpdates: false, EveryDays: 7, Channel: ChannelRC,
+		StartupMessage: backend.StartupMessage{Enabled: false, Message: "hi"}}
+	if got.CheckUpdates != want.CheckUpdates || got.EveryDays != want.EveryDays || got.Channel != want.Channel || got.StartupMessage != want.StartupMessage {
+		t.Errorf("settings %+v, want %+v", got, want)
+	}
+	if string(got.Page) != `{"theme":"light"}` {
+		t.Errorf("page %s: the page's settings are replaced whole", got.Page)
+	}
+	if string(held) != `{"theme":"dark","termSize":14}` {
+		t.Errorf("an earlier copy changed to %s", held)
+	}
+	for _, bad := range []string{`{"everyDays":0}`, `{"channel":"nightly"}`, `{"everyDays":"7"}`, ``} {
+		if err := h.SetSettings([]byte(bad)); err == nil {
+			t.Errorf("took %q", bad)
+		}
+	}
+	if h.st.get().Settings.EveryDays != 7 {
+		t.Error("a refused change was kept")
 	}
 }

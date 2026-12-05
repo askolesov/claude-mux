@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,11 +36,25 @@ const (
 	KindWSL    Kind = "wsl"    // wsl.exe -d <distro>
 )
 
-// EnvConfig is an environment as hub.json keeps it.
+// localID is the local environment's id; every other environment gets a
+// random one when it is added (newEnvID).
+const localID = "local"
+
+// EnvConfig is an environment as hub.json keeps it. ID is its key, in the
+// hub's routes and everything the page keeps by environment; Name is only
+// its label, which can change.
 type EnvConfig struct {
+	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Kind   Kind   `json:"kind"`
 	Target string `json:"target,omitempty"` // the host as ssh takes it, the container, the WSL distro
+}
+
+// newEnvID is a new environment's id: eight random hex digits.
+func newEnvID() string {
+	b := make([]byte, 4)
+	_, _ = rand.Read(b) // crypto/rand's Read never fails
+	return hex.EncodeToString(b)
 }
 
 // State is how an environment's connection is, as the page shows it.
@@ -71,7 +87,7 @@ type Env struct {
 	onChange func()
 
 	mu        sync.Mutex
-	cfg       EnvConfig // its name can change; see Config
+	cfg       EnvConfig // its name can change, never its id; see Config
 	session   *yamux.Session
 	cmd       *exec.Cmd
 	state     State

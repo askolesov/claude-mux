@@ -10,6 +10,7 @@ type Status string
 
 const (
 	StatusStarting Status = "starting"
+	StatusIdle     Status = "idle" // a terminal at its prompt
 	StatusWorking  Status = "working"
 	StatusReady    Status = "ready"     // waiting for the next prompt
 	StatusNeedsYou Status = "needs-you" // a permission prompt or a question
@@ -17,50 +18,68 @@ const (
 	StatusStopped  Status = "stopped"   // loaded from backend.json and not started yet (no claude here); resumable
 )
 
+// shellStartup is how long a new shell's own start may run commands (its
+// profile's) without them counting as finished commands.
+var shellStartup = 3 * time.Second
+
+// enterDelay is how long after typed text its Enter follows (typeLine).
+const enterDelay = 300 * time.Millisecond
+
 // scrollbackLimit caps the output kept for replay when a terminal connects.
 const scrollbackLimit = 1 << 20
 
-// Session is a tab: one claude process in a pty. The fields above mu are
-// persisted in the state file.
+// SavedTab is what backend.json keeps of a tab, all of which the page sees
+// too (SessionView).
+type SavedTab struct {
+	ID             string         `json:"id"`
+	Kind           Kind           `json:"kind"`
+	Name           string         `json:"name"`
+	Parent         string         `json:"parent"` // the group it is in, "" for none (see tree.go)
+	Order          string         `json:"order"`
+	Cwd            string         `json:"cwd"`
+	Args           []string       `json:"args"`
+	AgentSessionID string         `json:"agentSessionId"` // claude's conversation the tab continues
+	StartupMessage StartupMessage `json:"startupMessage"` // its own first prompt when its claude starts again
+	Shell          string         `json:"shell"`          // a terminal's command; "" for the login shell
+	URL            string         `json:"url"`            // a browser tab's address
+}
+
+// Session is a tab: claude or a shell in a pty, or a browser tab's page,
+// which runs nothing here (Kind). SavedTab is what the state file keeps.
 type Session struct {
-	ID              string     `json:"id"`
-	Name            string     `json:"name"`
-	Parent          string     `json:"parent,omitempty"` // the group it is in, "" for none (see tree.go)
-	Order           string     `json:"order"`
-	Cwd             string     `json:"cwd"`
-	Args            []string   `json:"args,omitempty"`
-	ClaudeSessionID string     `json:"claudeSessionId,omitempty"` // the conversation the tab continues
-	Resume          ResumeMode `json:"resume,omitempty"`          // the first prompt when its claude starts again
-	ResumeMessage   string     `json:"resumeMessage,omitempty"`
+	SavedTab
 
 	mu          sync.Mutex
 	status      Status
 	statusSince time.Time
 	unseen      bool
-	branch      string   // the git branch of Cwd, if it is in a repository
-	restarting  bool     // the next exit starts it again
-	proc        *ptyProc // nil while claude isn't running
+	branch      string // the git branch of Cwd, if it is in a repository
+	restarting  bool   // the next exit starts it again
+	started     bool   // a SessionStart came since the process started (ApplyHook)
+	runsClaude  bool   // a terminal running a claude typed there (inshell.go)
+	hooked      bool   // that claude's hooks reach the tab: they, not its output, say its status
+	fgPgid      int    // a terminal's foreground group when last read, and whether it is a claude
+	fgClaude    bool
+	proc        *ptyProc // nil while the tab's process isn't running
 	scrollback  []byte
 	lastOutput  time.Time
-	cols, rows  uint16 // the page's last terminal size; a resumed pty starts with it
+	startedAt   time.Time // when its process started
+	cwdAt       time.Time // when a terminal's folder was last read (followCwd)
+	pendingName string    // a Claude tab's new name, until claude reports it (rename.go)
+	renamedAt   time.Time // when its /rename was typed; zero while it waits
+	cols, rows  uint16    // the page's last terminal size; a resumed pty starts with it
 	clients     map[chan []byte]struct{}
 }
 
 // SessionView is what the page sees of a session.
 type SessionView struct {
-	ID              string     `json:"id"`
-	Name            string     `json:"name"`
-	Parent          string     `json:"parent"`
-	Order           string     `json:"order"`
-	Cwd             string     `json:"cwd"`
-	Args            []string   `json:"args"`
-	ClaudeSessionID string     `json:"claudeSessionId"`
-	Resume          ResumeMode `json:"resume"`
-	ResumeMessage   string     `json:"resumeMessage"`
-	Status          Status     `json:"status"`
-	StatusSince     time.Time  `json:"statusSince"`
-	Unseen          bool       `json:"unseen"`
-	Branch          string     `json:"branch"`
+	SavedTab
+	Status      Status    `json:"status"`
+	StatusSince time.Time `json:"statusSince"`
+	Unseen      bool      `json:"unseen"`
+	Branch      string    `json:"branch"`
+	RunsClaude  bool      `json:"runsClaude"` // a terminal running claude: it shows Claude's glyph and states
+	Hooked      bool      `json:"hooked"`     // and that claude's hooks reach it (rename, session)
 }
 
 // View is the tab as the page sees it.
@@ -68,33 +87,32 @@ func (s *Session) View() SessionView {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return SessionView{
-		ID:              s.ID,
-		Name:            s.Name,
-		Parent:          s.Parent,
-		Order:           s.Order,
-		Cwd:             s.Cwd,
-		Args:            s.Args,
-		ClaudeSessionID: s.ClaudeSessionID,
-		Resume:          s.Resume,
-		ResumeMessage:   s.ResumeMessage,
-		Status:          s.status,
-		StatusSince:     s.statusSince,
-		Unseen:          s.unseen,
-		Branch:          s.branch,
+		SavedTab:    s.SavedTab,
+		Status:      s.status,
+		StatusSince: s.statusSince,
+		Unseen:      s.unseen,
+		Branch:      s.branch,
+		RunsClaude:  s.runsClaude,
+		Hooked:      s.hooked,
 	}
 }
 
 // setStatus records a new status and reports whether it changed. Ending up
-// ready or needing you marks the session unseen until the page shows it.
+// ready or needing you, or a terminal's command finishing, marks the session
+// unseen until the page shows it.
 func (s *Session) setStatus(st Status) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.status == st {
 		return false
 	}
+	was := s.status
 	s.status = st
 	s.statusSince = time.Now()
-	if st == StatusReady || st == StatusNeedsYou || st == StatusExited {
+	// A terminal whose command finished changed while you looked elsewhere;
+	// its shell's own start (the profile's commands) doesn't count.
+	finished := st == StatusIdle && was == StatusWorking && time.Since(s.startedAt) > shellStartup
+	if st == StatusReady || st == StatusNeedsYou || st == StatusExited || finished {
 		s.unseen = true
 	}
 	return true
@@ -106,22 +124,24 @@ func (s *Session) running() bool {
 	return s.proc != nil
 }
 
-// start runs claude (its path) with args in a new pty and pumps its output
-// until it exits, then calls onExit.
-func (s *Session) start(claude string, claudeArgs []string, env []string, onExit func()) error {
+// start runs the program at path with args in a new pty and pumps its
+// output until it exits, then calls onExit.
+func (s *Session) start(path string, args []string, env []string, onExit func()) error {
 	s.mu.Lock()
 	cwd, cols, rows := s.Cwd, s.cols, s.rows
 	s.mu.Unlock()
 	if cols == 0 {
 		cols, rows = 120, 40
 	}
-	proc, err := startPty(claude, claudeArgs, env, cwd, cols, rows)
+	proc, err := startPty(path, args, env, cwd, cols, rows)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
 	s.proc = proc
+	s.startedAt = time.Now()
 	s.scrollback = nil
+	s.started = false
 	s.mu.Unlock()
 	s.setStatus(StatusStarting)
 
@@ -187,6 +207,25 @@ func (s *Session) write(p []byte) {
 	if proc != nil {
 		_, _ = proc.Write(p)
 	}
+}
+
+// typeLine types text into the tab's terminal, then Enter on its own a
+// moment later: text and Enter that arrive together are a paste to claude,
+// which keeps the Enter as a newline. The channel closes once Enter is
+// typed; a caller that needn't wait drops it.
+func (s *Session) typeLine(text string) <-chan struct{} {
+	done := make(chan struct{})
+	if text == "" {
+		s.write([]byte("\r"))
+		close(done)
+		return done
+	}
+	s.write([]byte(text))
+	time.AfterFunc(enterDelay, func() {
+		s.write([]byte("\r"))
+		close(done)
+	})
+	return done
 }
 
 func (s *Session) resize(cols, rows uint16) {

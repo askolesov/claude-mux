@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The page runs only its own scripts and talks only to the hub; browser
+     tabs are frames on the hub's page proxies (127.0.0.1, any port). Styles
+     may be inline: the page and xterm.js set style attributes and sheets. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; frame-src http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'">
 <title>claude-mux</title>
 <link rel="icon" id="favicon" type="image/svg+xml" href="">
 <link rel="stylesheet" href="vendor/xterm.css">
@@ -13,12 +17,12 @@
 </head>
 <body>
 <aside>
-  <div class="grip" id="grip" title="Drag to resize · double-click to reset"></div>
+  <div class="grip" id="grip" role="separator" aria-orientation="vertical" aria-label="Sidebar width" aria-valuemin="200" aria-valuemax="480" tabindex="0" title="Drag to resize · double-click to reset"><span class="gripw" id="gripW" hidden></span></div>
   <div class="brand">
     <span id="mark1"></span>
     <span class="title">claude-mux</span>
     <span class="winno" id="winNo" hidden></span>
-    <button class="icon-btn plain" id="newTab" title="New tab (⌥N), next to the selected tab" aria-label="New tab"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button class="icon-btn plain" id="newTab" title="New tab (⌘T), next to the selected tab" aria-label="New tab"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
     <button class="icon-btn" id="settings" aria-label="Settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg></button>
   </div>
   <button class="jump" id="jump"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Jump to tab</span><kbd id="jumpKey">⌘K</kbd></button>
@@ -55,24 +59,29 @@
   <form method="dialog" id="tabForm">
     <div class="dhead"><h3 id="tTitle"></h3><div class="dmeta" id="tMeta"></div></div>
     <div class="dbody">
+      <div class="seg kinds" id="tKinds" role="radiogroup" aria-label="Runs" hidden></div>
       <label class="field">Name<input id="tName" autocomplete="off" spellcheck="false"></label>
-      <label class="field">Directory
+      <label class="field" id="tCwdField">Directory
         <span class="withbtn"><input id="tCwd" class="mono-in" list="dirs" autocomplete="off" spellcheck="false">
           <button type="button" class="sqbtn" id="tPick" title="Choose folder" aria-label="Choose folder"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 6.5h6l2 2h10V19H3z"/></svg></button></span>
       </label>
+      <label class="field" id="tShellField">Shell<input id="tShell" class="mono-in" placeholder="your default shell" autocomplete="off" spellcheck="false">
+        <span class="hint">A command to run instead, e.g. <span class="mono">bash -l</span> or <span class="mono">make watch</span></span></label>
+      <label class="field" id="tUrlField">Address<input id="tUrl" class="mono-in" placeholder="http://localhost:3000" autocomplete="off" spellcheck="false" inputmode="url">
+        <span class="hint" id="tUrlHint"></span></label>
     </div>
-    <div class="fold first">
+    <div class="fold first" id="tStartupFold">
       <button type="button" class="foldhead" id="tStartupBtn" aria-expanded="false"><span>Startup message</span><span class="switch" role="switch" aria-checked="false" id="tStartupSw" aria-label="Startup message"></span></button>
       <textarea id="tStartup" rows="2" aria-label="Startup message text" placeholder="Sent as its first prompt whenever claude starts again in this tab, after the global one in Settings, if that's on" hidden></textarea>
     </div>
-    <div class="fold">
+    <div class="fold" id="tArgsFold">
       <button type="button" class="foldhead" id="tArgsBtn" aria-expanded="false"><span>Arguments</span><span class="sum" id="tArgsSum"></span><svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
       <div class="foldbody" id="tArgsBody" hidden>
         <input id="tArgs" class="input mono-in" aria-label="Extra arguments" placeholder="e.g. --model opus" autocomplete="off" spellcheck="false">
         <div class="checks" id="tChecks"></div>
       </div>
     </div>
-    <div class="notice" id="tNotice" role="status" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span>Saving restarts claude in this tab. The conversation continues where it was.</span></div>
+    <div class="notice" id="tNotice" role="status" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span id="tNoticeText">Saving restarts claude in this tab. The conversation continues where it was.</span></div>
     <div class="err" id="tErr"></div>
     <div class="dfoot">
       <button type="button" class="btn danger" id="tClose">Close tab</button>
@@ -86,6 +95,7 @@
 <!-- Settings: a scrolling modal, short sections, one row per setting. -->
 <dialog id="setDlg" class="tall">
   <div class="dhead row"><h3>Settings</h3><button type="button" class="icon-btn" id="sX" aria-label="Close"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+  <div class="stabs" id="sTabs" role="tablist"><button type="button" role="tab" data-stab="general">General</button><button type="button" role="tab" data-stab="updates">Updates<span class="sdot" id="sUpDot" hidden></span></button></div>
   <div class="sbody" id="sBody"></div>
   <div class="sfoot"><span>State in <span class="mono" id="sState"></span></span><button type="button" class="link" id="sLog">Open log</button></div>
 </dialog>
@@ -105,6 +115,27 @@
       <button type="button" class="btn" id="eCancel">Cancel</button>
       <button class="btn primary">Save</button>
     </div>
+  </form>
+</dialog>
+
+<!-- What's new: once, the first time a window opens after an update. -->
+<dialog id="newsDlg" class="news" aria-labelledby="nTitle">
+  <div class="nhead"><span id="nIcon"></span><div class="ntitles"><h3 id="nTitle"></h3><div class="dmeta" id="nMeta"></div></div>
+    <button type="button" class="icon-btn" id="nX" aria-label="Close"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+  <div class="nbody" id="nBody"></div>
+  <div class="dfoot"><button type="button" class="link quietlink" id="nBack" hidden></button><span class="gap"></span><button type="button" class="btn" id="nAll">All changes</button><button type="button" class="btn primary" id="nOk">Got it</button></div>
+</dialog>
+
+<!-- Closing a tab: asked per Settings › General › Ask before closing a tab. -->
+<dialog id="closeDlg" class="small">
+  <form method="dialog" id="closeForm">
+    <div class="dbody close-body">
+      <h3 id="cTitle"></h3>
+      <div class="ctext" id="cText"></div>
+      <label class="cnever"><input type="checkbox" id="cNever">Don't ask again</label>
+      <div class="chint" id="cHint" hidden>You can turn it back on in Settings › General.</div>
+    </div>
+    <div class="dfoot"><span class="gap"></span><button type="button" class="btn" id="cCancel">Cancel</button><button class="btn danger-solid" id="cOk">Close tab</button></div>
   </form>
 </dialog>
 
@@ -129,14 +160,16 @@
   </form>
 </dialog>
 
+<!-- Claude not installed: asked the first time a Claude tab starts. -->
 <dialog id="installDlg">
-  <div class="dhead"><h3 id="iTitle"></h3><div class="dmeta">Runs Anthropic's official installer there</div></div>
+  <div class="dhead"><h3 id="iTitle"></h3><div class="dmeta" id="iMeta"></div></div>
   <div class="dbody">
+    <div class="note" id="iIntro"></div>
     <code id="iCmd"></code>
     <div class="note" id="iState"></div>
     <pre id="iOut" hidden></pre>
   </div>
-  <div class="dfoot"><span class="gap"></span><button type="button" class="btn" id="iClose">Cancel</button><button class="btn primary" id="iRun">Install</button></div>
+  <div class="dfoot"><button type="button" class="link" id="iCheck">Check again</button><span class="gap"></span><button type="button" class="btn" id="iClose">Cancel</button><button class="btn primary" id="iRun">Install</button></div>
 </dialog>
 
 <script src="app.js"></script>

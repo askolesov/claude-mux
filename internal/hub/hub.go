@@ -3,8 +3,10 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -42,6 +44,8 @@ type Hub struct {
 
 	changes stream.Notifier // wakes the windows' state streams (/hub/ws)
 
+	pages pages // browser tabs' page proxies (browse.go)
+
 	mu   sync.Mutex
 	envs []*Env
 }
@@ -64,7 +68,7 @@ func New(stateDir string, backends Backends, connectors Connectors, defaultCwd s
 func (h *Hub) newEnv(cfg EnvConfig) *Env {
 	prepare := func(step func(string)) ([]string, string, error) {
 		st := h.st.get()
-		args := []string{"-global", st.Settings.StartupMessage.Flag(), "-resume", st.ResumeDefault.Flag()}
+		args := []string{"-global", st.Settings.StartupMessage.Flag()}
 		if cfg.Kind != KindLocal {
 			return h.connectors.Prepare(cfg, h.backends, args, step)
 		}
@@ -101,6 +105,8 @@ func (h *Hub) Start(addr string) (stop func(), err error) {
 		go e.Supervise()
 	}
 	go h.updates.loop()
+	done := make(chan struct{})
+	go h.closeUnusedPages(done)
 	srv := &http.Server{Handler: h.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
@@ -116,6 +122,8 @@ func (h *Hub) Start(addr string) (stop func(), err error) {
 			go func() { defer wg.Done(); e.Close() }()
 		}
 		wg.Wait()
+		close(done)
+		h.pages.close(nil)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
@@ -129,16 +137,29 @@ func (h *Hub) Restart() <-chan struct{} { return h.updates.restart }
 // Relaunch is the command that starts the installed update, or nil.
 func (h *Hub) Relaunch() []string { return h.updates.Relaunch() }
 
-// SetSettings saves the settings, the page's own among them.
-func (h *Hub) SetSettings(s Settings) error {
-	if err := s.validate(); err != nil {
-		return err
-	}
+// SetSettings changes the settings that patch, Settings as JSON, names,
+// and keeps the others: a window with an older copy doesn't undo what
+// another window, or the hub itself (going back turns off automatic
+// updates), changed since. A field inside startupMessage changes alone
+// too; page, the page's own settings, is replaced whole.
+func (h *Hub) SetSettings(patch []byte) error {
 	var changed bool
+	var err error
 	h.st.change(func(st *hubState) {
+		s := st.Settings
+		s.Page = bytes.Clone(s.Page) // decoding writes into it, and copies of the state share it
+		if err = json.Unmarshal(patch, &s); err == nil {
+			err = s.validate()
+		}
+		if err != nil {
+			return
+		}
 		changed = st.Settings.StartupMessage != s.StartupMessage
 		st.Settings = s
 	})
+	if err != nil {
+		return err
+	}
 	if changed {
 		for _, e := range h.list() {
 			go e.pushGlobal()
@@ -154,9 +175,9 @@ func (h *Hub) list() []*Env {
 	return append([]*Env(nil), h.envs...)
 }
 
-func (h *Hub) env(name string) *Env {
+func (h *Hub) env(id string) *Env {
 	for _, e := range h.list() {
-		if e.Config().Name == name {
+		if e.Config().ID == id {
 			return e
 		}
 	}
@@ -164,7 +185,8 @@ func (h *Hub) env(name string) *Env {
 }
 
 // Add adds an environment of a kind (ssh, docker, wsl) for a target (a
-// host, a container, a distro) and connects it.
+// host, a container, a distro) and connects it. It gets an id of its own;
+// the name is only its label, and two environments may share one.
 func (h *Hub) Add(name string, kind Kind, target string) error {
 	target = strings.TrimSpace(target)
 	if name = strings.TrimSpace(name); name == "" {
@@ -176,10 +198,14 @@ func (h *Hub) Add(name string, kind Kind, target string) error {
 	if target == "" || strings.HasPrefix(target, "-") || strings.ContainsAny(target, " \t\n") {
 		return errors.New("give the host as ssh takes it (host, user@host, an alias from ~/.ssh/config), the container or the distro")
 	}
-	if err := h.checkName(name); err != nil {
+	if err := checkName(name); err != nil {
 		return err
 	}
-	e := h.newEnv(EnvConfig{Name: name, Kind: kind, Target: target})
+	id := newEnvID()
+	for h.env(id) != nil {
+		id = newEnvID()
+	}
+	e := h.newEnv(EnvConfig{ID: id, Name: name, Kind: kind, Target: target})
 	h.mu.Lock()
 	h.envs = append(h.envs, e)
 	h.mu.Unlock()
@@ -189,30 +215,28 @@ func (h *Hub) Add(name string, kind Kind, target string) error {
 	return nil
 }
 
-func (h *Hub) checkName(name string) error {
+func checkName(name string) error {
 	if !validName.MatchString(name) {
 		return errors.New("a name is up to 40 letters, digits, dots, dashes and underscores")
-	}
-	if h.env(name) != nil {
-		return fmt.Errorf("there is already an environment named %s", name)
 	}
 	return nil
 }
 
-// Rename renames an environment; local keeps its name. Its backend goes on
-// running: only the hub and the page know environments by name.
-func (h *Hub) Rename(name, to string) error {
+// Rename changes an environment's name, its label; local keeps its name.
+// Nothing is keyed by the name, so nothing else changes: its backend, its
+// tabs and their terminals, its browser tabs' logins.
+func (h *Hub) Rename(id, to string) error {
 	to = strings.TrimSpace(to)
-	e := h.env(name)
+	e := h.env(id)
 	switch {
 	case e == nil:
 		return errNoEnv
 	case e.Config().Kind == KindLocal:
 		return errors.New("the local environment keeps its name")
-	case to == name:
+	case to == e.Config().Name:
 		return nil
 	}
-	if err := h.checkName(to); err != nil {
+	if err := checkName(to); err != nil {
 		return err
 	}
 	e.rename(to)
@@ -223,8 +247,8 @@ func (h *Hub) Rename(name, to string) error {
 
 // Remove disconnects an environment and forgets it. Its backend hangs up
 // its tabs and keeps them: adding the environment again brings them back.
-func (h *Hub) Remove(name string) error {
-	e := h.env(name)
+func (h *Hub) Remove(id string) error {
+	e := h.env(id)
 	if e == nil {
 		return errNoEnv
 	}
@@ -234,6 +258,7 @@ func (h *Hub) Remove(name string) error {
 	h.mu.Lock()
 	h.envs = slices.DeleteFunc(h.envs, func(x *Env) bool { return x == e })
 	h.mu.Unlock()
+	h.pages.close(e)
 	go e.Close()
 	h.save()
 	h.changes.Notify()
@@ -241,8 +266,8 @@ func (h *Hub) Remove(name string) error {
 }
 
 // Reconnect starts an environment's backend again.
-func (h *Hub) Reconnect(name string) error {
-	e := h.env(name)
+func (h *Hub) Reconnect(id string) error {
+	e := h.env(id)
 	if e == nil {
 		return errNoEnv
 	}
@@ -258,22 +283,22 @@ func (h *Hub) save() {
 	h.st.change(func(st *hubState) { st.Environments = envs })
 }
 
-// Reorder puts the environments in the order of names, which lists each of
+// Reorder puts the environments in the order of ids, which lists each of
 // them once.
-func (h *Hub) Reorder(names []string) error {
+func (h *Hub) Reorder(ids []string) error {
 	h.mu.Lock()
-	byName := map[string]*Env{}
+	byID := map[string]*Env{}
 	for _, e := range h.envs {
-		byName[e.Config().Name] = e
+		byID[e.Config().ID] = e
 	}
 	var envs []*Env
-	for _, n := range names {
-		if e := byName[n]; e != nil {
+	for _, id := range ids {
+		if e := byID[id]; e != nil {
 			envs = append(envs, e)
-			delete(byName, n)
+			delete(byID, id)
 		}
 	}
-	if len(byName) > 0 || len(envs) != len(h.envs) {
+	if len(byID) > 0 || len(envs) != len(h.envs) {
 		h.mu.Unlock()
 		return errors.New("give every environment once")
 	}

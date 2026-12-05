@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>claude-mux tab settings</title>
+<title>agent-mux tab settings</title>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -15,27 +15,38 @@ body{margin:0}
 </style>
 </helmet>
 <div style="position: relative; min-height: 900px; background: #0F1115; font-family: Inter, system-ui, sans-serif; font-size: 13px; color: #E6E8EC; line-height: 1.4">
-<dc-import name="Main" active-tab="billing-fix" hint-size="100%,900px"></dc-import>
+<sc-if value="{{isClaude}}" hint-placeholder-val="{{ true }}"><dc-import name="Main" active-tab="billing-fix" hint-size="100%,900px"></dc-import></sc-if>
+<sc-if value="{{isTerm}}" hint-placeholder-val="{{ false }}"><dc-import name="Main" active-tab="terraform-plan" hint-size="100%,900px"></dc-import></sc-if>
+<sc-if value="{{isWeb}}" hint-placeholder-val="{{ false }}"><dc-import name="Main" active-tab="invoice-export" hint-size="100%,900px"></dc-import></sc-if>
 <div style="position: absolute; inset: 0; background: rgba(6,7,9,0.55); display: flex; justify-content: center; align-items: flex-start; padding: 140px 16px 16px">
 <form role="dialog" aria-label="Tab settings" onSubmit="{{noop}}" style="width: 440px; max-width: 100%; background: #171A20; border: 1px solid #2E3440; border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,0.5)">
 
 <div style="padding: 18px 20px 4px">
 <div style="font-size: 15px; font-weight: 600">Tab settings</div>
-<div style="font-size: 12px; color: #8A92A2; margin-top: 2px">local / api · session a71d0b94</div>
+<div style="font-size: 12px; color: #8A92A2; margin-top: 2px">{{sub}}</div>
 </div>
 
 <div style="padding: 14px 20px 6px; display: flex; flex-direction: column; gap: 12px">
 <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #C4C9D3">Name
-<input value="billing-fix" style="height: 34px; padding: 0 10px; border: 1px solid #3A4A6B; border-radius: 6px; background: #0F1115; color: #E6E8EC; font: inherit; font-size: 13px; outline: none">
+<input value="{{name}}" style="height: 34px; padding: 0 10px; border: 1px solid #3A4A6B; border-radius: 6px; background: #0F1115; color: #E6E8EC; font: inherit; font-size: 13px; outline: none">
 </label>
-<label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #C4C9D3">Directory
+<sc-if value="{{showDir}}" hint-placeholder-val="{{ true }}"><label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #C4C9D3">Directory
 <span style="display: flex; gap: 6px">
 <input value="{{dir}}" onChange="{{onDir}}" style="flex: 1; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid #2B313C; border-radius: 6px; background: #0F1115; color: #E6E8EC; font-family: 'JetBrains Mono', monospace; font-size: 12px; outline: none">
 <button type="button" aria-label="Choose folder" title="Choose folder" style="width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid #2B313C; border-radius: 6px; background: #1B1F26; color: #C4C9D3; cursor: pointer"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5h6l2 2h10V19H3z"></path></svg></button>
 </span>
-</label>
+</label></sc-if>
+<sc-if value="{{isTerm}}" hint-placeholder-val="{{ false }}"><label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #C4C9D3">Shell
+<input value="" placeholder="your default shell (zsh)" aria-label="Shell command" style="height: 34px; padding: 0 10px; border: 1px solid #2B313C; border-radius: 6px; background: #0F1115; color: #E6E8EC; font-family: 'JetBrains Mono', monospace; font-size: 12px; outline: none">
+<span style="font-size: 12px; color: #8A92A2">A command to run instead, e.g. <span style="font-family: 'JetBrains Mono', monospace">bash -l</span> or <span style="font-family: 'JetBrains Mono', monospace">make watch</span></span>
+</label></sc-if>
+<sc-if value="{{isWeb}}" hint-placeholder-val="{{ false }}"><label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #C4C9D3">Address
+<input value="{{url}}" onChange="{{onUrl}}" aria-label="Address" style="height: 34px; padding: 0 10px; border: 1px solid #2B313C; border-radius: 6px; background: #0F1115; color: #E6E8EC; font-family: 'JetBrains Mono', monospace; font-size: 12px; outline: none">
+<span style="font-size: 12px; color: #8A92A2">Opened from local, so localhost is this Mac.</span>
+</label></sc-if>
 </div>
 
+<sc-if value="{{isClaude}}" hint-placeholder-val="{{ true }}">
 <div style="margin: 8px 20px 0; border-top: 1px solid #252A33">
 <button type="button" onClick="{{toggleStartup}}" aria-expanded="{{startup}}" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 40px; padding: 0; border: 0; background: transparent; color: #E6E8EC; font: inherit; font-size: 13px; text-align: left; cursor: pointer">
 <span style="flex: 1">Startup message</span>
@@ -61,11 +72,12 @@ body{margin:0}
 </div>
 </sc-if>
 </div>
+</sc-if>
 
 <sc-if value="{{dirty}}" hint-placeholder-val="{{ true }}">
 <div role="status" style="display: flex; gap: 10px; margin: 12px 20px 0; padding: 10px 12px; border-radius: 8px; background: rgba(245,177,76,0.10); border: 1px solid rgba(245,177,76,0.35); font-size: 12px; color: #E9D4AE">
 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#F5B14C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; margin-top: 1px"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5"></path></svg>
-<span>Saving restarts claude in this tab. The conversation continues where it was.</span>
+<span>{{note}}</span>
 </div>
 </sc-if>
 
@@ -79,7 +91,7 @@ body{margin:0}
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+<script type="text/x-dc" data-dc-script data-props='{"kind":{"editor":"enum","options":["claude","term","browser"],"default":"claude"},"$preview":{"width":1440,"height":900}}'>
 class Component extends DCLogic {
   renderVals() {
     const s = this.state || {};
@@ -98,10 +110,20 @@ class Component extends DCLogic {
       track: 'flex:none;width:32px;height:18px;padding:2px;border-radius:999px;box-sizing:border-box;display:flex;justify-content:' + (v ? 'flex-end' : 'flex-start') + ';background:' + (v ? '#7AA2F7' : '#3A4150'),
       knob: 'width:14px;height:14px;border-radius:50%;background:' + (v ? '#0F1115' : '#C4C9D3')
     });
-    const dirty = dir !== '~/src/billing' || args.trim() !== '' || startup || !ck['--dangerously-skip-permissions'] || !ck['--chrome'];
+    const kind = this.props.kind || 'claude';
+    const url = s.url !== undefined ? s.url : 'http://localhost:3000/invoices';
+    const dirtyClaude = dir !== '~/src/billing' || args.trim() !== '' || startup || !ck['--dangerously-skip-permissions'] || !ck['--chrome'];
     const base = dir.replace(/\/+$/, '').split('/').pop() || 'new-tab';
+    const dirty = kind === 'claude' ? dirtyClaude : kind === 'term' ? !!s.termDirty : url !== 'http://localhost:3000/invoices';
+    const K = {
+      claude: { name: 'billing-fix', sub: 'local / api · Claude · session a71d0b94', note: 'Saving restarts claude in this tab. The conversation continues where it was.', save: 'Save and restart' },
+      term: { name: 'terraform-plan', sub: 'local / infra · Terminal', note: 'Saving restarts the shell in this tab. What runs there now is stopped.', save: 'Save and restart' },
+      browser: { name: 'localhost:3000', sub: 'local / api / payments · Browser', note: 'Saving opens the new address in this tab.', save: 'Save and open' }
+    }[kind];
     return {
-      dir: dir, onDir: (e) => this.setState({ dir: e.target.value }),
+      isClaude: kind === 'claude', isTerm: kind === 'term', isWeb: kind === 'browser', showDir: kind !== 'browser',
+      name: K.name, sub: K.sub, note: K.note, url: url, onUrl: (e) => this.setState({ url: e.target.value }),
+      dir: kind === 'term' && s.dir === undefined ? '~/infra/terraform' : dir, onDir: (e) => this.setState({ dir: e.target.value }),
       namePh: base,
       startup: startup, sw: { startup: sw(startup) },
       toggleStartup: () => this.setState({ startup: !startup }),
@@ -110,7 +132,7 @@ class Component extends DCLogic {
       args: args, onArgs: (e) => this.setState({ args: e.target.value }),
       argsSummary: summary,
       checks: visible.map((f) => ({ flag: f, on: !!ck[f], flip: () => this.setState({ ck: Object.assign({}, ck, { [f]: !ck[f] }) }) })),
-      dirty: dirty, saveLabel: dirty ? 'Save and restart' : 'Save',
+      dirty: dirty, saveLabel: dirty ? K.save : 'Save',
       noop: (e) => { if (e && e.preventDefault) e.preventDefault(); }
     };
   }

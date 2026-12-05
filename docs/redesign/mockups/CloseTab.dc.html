@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>agent-mux close tab confirmation</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; min-height: 900px; background: #0F1115; font-family: Inter, system-ui, sans-serif; font-size: 13px; color: #E6E8EC; line-height: 1.4">
+<dc-import name="Main" active-tab="rpc-gateway" hint-size="100%,900px"></dc-import>
+<div style="position: absolute; inset: 0; background: rgba(6,7,9,0.55); display: flex; justify-content: center; align-items: flex-start; padding: 160px 16px 16px">
+<form role="alertdialog" aria-label="Close rpc-gateway?" onSubmit="{{noop}}" style="width: 400px; max-width: 100%; background: #171A20; border: 1px solid #2E3440; border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,0.5)">
+<div style="padding: 18px 20px 4px">
+<div style="font-size: 15px; font-weight: 600">Close rpc-gateway?</div>
+<div style="font-size: 13px; color: #C4C9D3; margin-top: 8px; line-height: 1.5">Claude is still working here. Closing stops it; the conversation is kept, so you can resume it later.</div>
+</div>
+<label style="display: flex; align-items: center; gap: 8px; padding: 14px 20px 4px; cursor: pointer"><input type="checkbox" checked="{{dontAsk}}" onChange="{{flip}}" style="accent-color: #7AA2F7; width: 15px; height: 15px; margin: 0"><span>Don't ask again</span></label>
+<sc-if value="{{dontAsk}}" hint-placeholder-val="{{ false }}"><div style="padding: 2px 20px 0 43px; font-size: 12px; color: #8A92A2">You can turn it back on in Settings › General.</div></sc-if>
+<div style="display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 16px 20px; margin-top: 14px; border-top: 1px solid #252A33">
+<a href="Main.dc.html" style="display: grid; place-items: center; height: 32px; padding: 0 14px; border-radius: 6px; border: 1px solid #2B313C; color: #E6E8EC; text-decoration: none; box-sizing: border-box">Cancel</a>
+<a href="Main.dc.html" style="display: grid; place-items: center; height: 32px; padding: 0 16px; border-radius: 6px; background: #F38B8B; color: #0F1115; font-weight: 600; text-decoration: none">Close tab</a>
+</div>
+</form>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"checked":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const dontAsk = s.d !== undefined ? s.d : (this.props.checked === true || this.props.checked === 'true');
+    return { dontAsk: dontAsk, flip: () => this.setState({ d: !dontAsk }), noop: (e) => { if (e && e.preventDefault) e.preventDefault(); } };
+  }
+}
+</script>
+</body>
+</html>
