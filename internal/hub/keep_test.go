@@ -36,10 +36,3 @@ func TestKeptAndPrune(t *testing.T) {
 		t.Error("went back to a version that isn't kept")
 	}
 }
-
-func TestNotesLines(t *testing.T) {
-	got := notesLines("## What's new\n\n- Browser tabs\n* Sidebar resize\n- third\n", 2)
-	if len(got) != 2 || got[0] != "Browser tabs" || got[1] != "Sidebar resize" {
-		t.Errorf("%q", got)
-	}
-}

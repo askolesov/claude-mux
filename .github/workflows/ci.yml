@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A release runs it first, and publishes only when it passes (release.yml).
+  workflow_call:
+
+permissions:
+  contents: read
 
 # scripts/check.sh runs the same checks locally.
 jobs:
@@ -24,6 +29,8 @@ jobs:
       # The race detector needs cgo, which the window's packages would need
       # WebKitGTK for; the internals have none of it.
       - run: CGO_ENABLED=1 go test -race ./internal/...
+      # Known vulnerabilities in the code we call, ours or our modules'.
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
   lint:
     runs-on: ubuntu-latest

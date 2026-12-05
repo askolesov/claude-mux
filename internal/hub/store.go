@@ -31,9 +31,9 @@ type hubState struct {
 
 // Settings are the hub's settings, set in the page.
 type Settings struct {
-	CheckUpdates bool   `json:"checkUpdates"`
-	EveryDays    int    `json:"everyDays"`
-	Channel      string `json:"channel,omitempty"` // stable (also "") or rc (channels.go)
+	CheckUpdates bool    `json:"checkUpdates"`
+	EveryDays    int     `json:"everyDays"`
+	Channel      Channel `json:"channel,omitempty"` // stable (also "") or rc (channels.go)
 	// StartupMessage is the global message: every tab gets it, before its
 	// own, when its claude starts again. Off unless set.
 	StartupMessage backend.StartupMessage `json:"startupMessage"`

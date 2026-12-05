@@ -59,3 +59,24 @@
     }
   });
 })();
+// The page's cookies, as its site set them: the proxy gives every cookie of
+// its site a prefix of its own in the browser, since all the proxies share
+// 127.0.0.1's cookies (browse.go). document.cookie shows the page only its
+// own cookies, without the prefix, and adds it to the ones the page sets.
+// Also in a page that isn't in a tab's frame (opened in the browser).
+(() => {
+  const PREFIX = "__CLAUDE_MUX_COOKIE_PREFIX__";
+  const native = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
+  if (!native || window.__claudeMuxCookies) return;
+  window.__claudeMuxCookies = true;
+  Object.defineProperty(Document.prototype, "cookie", {
+    configurable: true,
+    enumerable: native.enumerable,
+    get() {
+      return native.get.call(this).split("; ").filter((c) => c.startsWith(PREFIX)).map((c) => c.slice(PREFIX.length)).join("; ");
+    },
+    set(v) {
+      native.set.call(this, PREFIX + String(v).trimStart());
+    },
+  });
+})();

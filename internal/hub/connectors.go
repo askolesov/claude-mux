@@ -49,13 +49,15 @@ func found(argv []string) bool {
 
 // shell is the command that runs a sh command line in an environment.
 // BatchMode makes a host that wants a password fail instead of waiting for
-// one; the keepalives notice a dead connection.
+// one; the keepalives notice a dead connection. The target is never read as
+// an option: "--" ends ssh's, wsl takes it as -d's value, and for docker
+// Add refuses a target that starts with "-".
 func (c Connectors) shell(cfg EnvConfig) (func(line string) []string, error) {
 	with := func(base []string, args ...string) []string { return append(append([]string{}, base...), args...) }
 	switch cfg.Kind {
 	case KindSSH:
 		return func(line string) []string {
-			return with(c.SSH, "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", cfg.Target, line)
+			return with(c.SSH, "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "--", cfg.Target, line)
 		}, nil
 	case KindDocker:
 		return func(line string) []string { return with(c.Docker, "exec", "-i", cfg.Target, "sh", "-c", line) }, nil

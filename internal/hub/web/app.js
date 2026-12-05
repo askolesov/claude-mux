@@ -117,7 +117,8 @@ function upgradePage(saved) {
   return { ...PAGE_DEFAULTS, ...p };
 }
 let page = upgradePage((() => { try { return JSON.parse(store.get("mux.page") || "{}"); } catch { return {}; } })());
-let saving = null; // a settings save waiting to go out
+let saving = null; // the settings changed here that the hub hasn't confirmed yet
+let saveTimer = 0;
 
 // Before v0.5 the page kept its choices in this browser only.
 function oldPageSettings() {
@@ -137,15 +138,20 @@ function setPage(patch) {
   saveSettings({});
 }
 
-// saveSettings sends the hub every setting at once, a moment after the last
-// change.
+// saveSettings sends the hub the settings changed here, a moment after the
+// last change: only those, so what another window or the hub itself changed
+// meanwhile stays (PUT /hub/settings changes the fields it names). The
+// page's own settings go whole. Until the hub has answered, its state
+// doesn't overwrite them here.
 function saveSettings(patch) {
   hubSettings = { ...(hubSettings || {}), ...patch, page };
-  clearTimeout(saving);
-  saving = setTimeout(async () => {
-    saving = null;
-    if (!hubSettings.everyDays) return; // the hub's settings haven't come yet
-    await request("PUT", "/hub/settings", hubSettings).catch((err) => say(err.message));
+  saving = { ...saving, ...patch };
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    const sent = saving;
+    if (!hubSettings.everyDays) { saving = null; return; } // the hub's settings haven't come yet
+    await request("PUT", "/hub/settings", { ...sent, page }).catch((err) => say(err.message));
+    if (saving === sent) saving = null; // else a change made meanwhile goes next
   }, 300);
 }
 
@@ -840,7 +846,8 @@ async function openPage(key, url) {
     v.frame.src = local;
   } catch (err) {
     v.loading = false;
-    v.frame.srcdoc = `<body style="font:14px system-ui;padding:32px;color:#8A92A2">${esc(err.message)}</body>`;
+    // The frame is white: the light theme's colours, as the proxy's own error page (browse.go).
+    v.frame.srcdoc = `<body style="font:14px system-ui;margin:0;padding:32px;color:#1D2129;background:#FFFFFF">${esc(err.message)}</body>`;
     render();
   }
 }
@@ -1505,14 +1512,7 @@ async function applyUpdate() {
     ? `${working.length} tab${working.length > 1 ? "s are" : " is"} working (${working.map((t) => t.name).join(", ")}): the turn${working.length > 1 ? "s" : ""} in progress get${working.length > 1 ? "" : "s"} cut off. Every tab resumes after the restart.`
     : "Every tab is hung up and resumes after the restart.";
   if (!(await sure(`Update to ${update.latest} and restart?`, text, "Update and restart"))) return;
-  let result = { error: "the connection to the hub broke" };
-  try {
-    await streamLines("/hub/update/apply", (msg) => { if (!msg.step) result = msg; });
-  } catch (err) {
-    result = { error: err.message };
-  }
-  if (result.error) say(`The update failed: ${result.error}`);
-  // On success the hub restarts; the page reloads when the new one answers.
+  installVersion(update.latest);
 }
 $("updatebar").addEventListener("click", (e) => { if (e.target.closest("[data-up=apply]")) applyUpdate(); });
 
@@ -1561,7 +1561,8 @@ $("nBack").onclick = () => {
 };
 
 // installVersion restarts claude-mux on a release of its channel: an
-// update, a release candidate, or going back.
+// update, a release candidate, or going back. On success the hub restarts,
+// and the page reloads when the new one answers.
 async function installVersion(version) {
   let result = { error: "the connection to the hub broke" };
   try {
@@ -1636,14 +1637,13 @@ function renderSettings() {
 `;
 }
 
-// Settings › Updates, one thing per row: the version card, automatic
-// checks, how often, and going back to an earlier version.
-// Settings › Updates (docs/redesign, Settings*.dc.html): the installed
-// version, the channel, that channel's releases, and one button named for
-// what picking one does: Update to, Install (an RC) or Go back to. No
-// extra confirmation: the button says it.
+// Settings › Updates (docs/redesign, Settings*.dc.html), one thing per row:
+// the installed version, the channel, that channel's releases, one button
+// named for what picking one does (Update to, Install for an RC, Go back
+// to; no extra confirmation: the button says it), then automatic checks
+// and how often. The hub says which releases are RCs and which are older.
 const plainVer = (v) => String(v || "").replace(/^v/, "");
-const rcTag = (v) => (/-rc\.\d+$/.test(v || "") ? `<span class="rctag">RC</span>` : "");
+const rcTag = (rc) => (rc ? `<span class="rctag">RC</span>` : "");
 function renderUpdates() {
   const u = update || {};
   const s = hubSettings || {};
@@ -1661,7 +1661,7 @@ function renderUpdates() {
   } else if (u.updating) {
     action = `<div class="uprow"><span class="quiet">${esc(u.step || "Starting")}…</span></div>`;
   } else if (pick && !pick.installed) {
-    const older = !isNewer(pick.version, u.current);
+    const older = pick.older;
     const news = pick.url ? ` <button type="button" class="link" data-notes="${esc(pick.url)}">What's new</button>` : "";
     const [text, label, cls] = older
       ? [`Restarts on ${esc(plainVer(pick.version))}. Tabs and sessions stay; automatic updates pause.`, `Go back to ${plainVer(pick.version)}`, "amber-line"]
@@ -1669,12 +1669,13 @@ function renderUpdates() {
         : [`Restarts the app; your tabs keep running.${news}`, `Update to ${plainVer(pick.version)}`, "primary"];
     action = `<div class="uprow"><span class="${older ? "warn" : "quiet"}">${text}</span><button type="button" class="btn act ${cls}" id="sDo" data-v="${esc(pick.version)}">${esc(label)}</button></div>`;
   } else if (pick?.installed) {
-    action = `<div class="uprow"><span class="quiet">${pick.latest ? `You're on the latest ${pick.rc ? "release candidate" : "stable version"}.` : "This is the version you have."}</span></div>`;
+    const news = u.whatsNew ? ` <button type="button" class="link" id="sNews">What's new</button>` : "";
+    action = `<div class="uprow"><span class="quiet">${pick.latest ? `You're on the latest ${pick.rc ? "release candidate" : "stable version"}.` : "This is the version you have."}${news}</span></div>`;
   }
   const option = (r) => `<option value="${esc(r.version)}" ${r === pick ? "selected" : ""}>${esc(plainVer(r.version))}${r.installed ? " · installed" : r.latest ? " · latest" : ""}</option>`;
   $("sBody").innerHTML = `
     <div class="ssec">Version</div>
-    ${sRow("Installed", `<span class="inst"><span class="mono">${esc(plainVer(hubVersion))}</span>${rcTag(hubVersion)}${u.dev ? "" : `<span class="quiet">· ${checked}${now ? " ·" : ""}</span>${now}`}</span>`)}
+    ${sRow("Installed", `<span class="inst"><span class="mono">${esc(plainVer(hubVersion))}</span>${rcTag(list.find((r) => r.installed)?.rc)}${u.dev ? "" : `<span class="quiet">· ${checked}${now ? " ·" : ""}</span>${now}`}</span>`)}
     ${sRow(`<span>Channel<span class="sub">${rc ? "All releases, RCs included" : "Stable releases only"}</span></span>`,
     `<div class="seg" role="radiogroup" aria-label="Channel">${[["stable", "Stable"], ["rc", "Release candidate"]].map(([c, l]) => `<button type="button" role="radio" data-channel="${c}" aria-checked="${(rc ? "rc" : "stable") === c}">${l}</button>`).join("")}</div>`, "tall")}
     ${list.length ? sRow(`<label for="sVer">Version</label>`, `<select id="sVer" ${u.updating ? "disabled" : ""}>${list.map(option).join("")}</select>`, "mid") : ""}
@@ -1682,17 +1683,6 @@ function renderUpdates() {
     <div class="ssec">Automatic updates</div>
     ${swRow("Check for updates automatically", !!s.checkUpdates, `id="sCheck"`)}
     ${sRow("How often", `<div class="seg ${s.checkUpdates ? "" : "off"}" role="radiogroup" aria-label="How often">${[[1, "Daily"], [7, "Weekly"]].map(([d, l]) => `<button type="button" role="radio" data-days="${d}" aria-checked="${(days >= 7 ? 7 : 1) === d}" ${s.checkUpdates ? "" : "disabled"}>${l}</button>`).join("")}</div>`, s.checkUpdates ? "" : "off")}`;
-}
-// isNewer compares release versions (v1.2.3, v1.2.3-rc.N) as the hub does.
-function isNewer(a, b) {
-  const parse = (v) => {
-    const m = /^v(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/.exec(v || "");
-    return m ? [+m[1], +m[2], +m[3], m[4] ? +m[4] : Infinity] : null;
-  };
-  const x = parse(a), y = parse(b);
-  if (!x || !y) return false;
-  for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] > y[i];
-  return false;
 }
 
 $("sBody").addEventListener("click", async (e) => {
@@ -1720,7 +1710,6 @@ $("sBody").addEventListener("click", async (e) => {
     setTimeout(renderSettings, 150); // the hub's message with the result comes first
     return;
   }
-  if (t.closest("#sApply")) { $("setDlg").close(); applyUpdate(); return; }
   const days = t.closest("[data-days]");
   if (days) { saveSettings({ everyDays: Number(days.dataset.days) }); renderSettings(); return; }
   const notes = t.closest("[data-notes]");
