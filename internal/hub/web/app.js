@@ -694,8 +694,13 @@ function ensureTerm(key) {
 }
 
 // openLink opens a link clicked in a terminal in the browser; in
-// claude-mux's own window the hub opens it.
+// claude-mux's own window the hub opens it. Only http and https links with a
+// host, as the hub's openLink (cmd/hub/links.go): a terminal's output picks
+// its links, and javascript: or file: ones aren't for opening.
 function openLink(uri) {
+  let u = null;
+  try { u = new URL(uri); } catch { /* not a link at all */ }
+  if (!u || (u.protocol !== "http:" && u.protocol !== "https:") || !u.host) { say(`Not a web link: ${uri}`); return; }
   if (window.cmuxOpen) window.cmuxOpen(uri).catch((err) => say(err.message));
   else window.open(uri, "_blank", "noopener");
 }
@@ -872,13 +877,29 @@ function openExternal(t) {
   const out = env(t.env)?.kind === "local" || !v?.local ? href : href.replace(v.real, v.local);
   openLink(out);
 }
-// The agents' messages: where the page is, and whether it is loading.
+// The keys a browser tab's page may press for the window: the ones the page
+// script hands on (page-agent.js), less ⌘W. The script runs inside the page,
+// which can change it or post messages of its own, so what it sends is
+// trusted no further than this: a page can't close a tab, and it presses
+// keys only while it is the selected tab's and has the focus. Written as
+// modifiers, then the key's code: "meta+shift+KeyC".
+const PAGE_MOD = isMac ? "meta" : "ctrl";
+const PAGE_KEYS = new Set([
+  ...["KeyK", "KeyT", "KeyN", "Comma", "KeyI", "KeyR", "BracketLeft", "BracketRight", "Digit1", "Digit2", "Digit3",
+    "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9"].map((code) => `${PAGE_MOD}+${code}`),
+  ...["KeyK", "KeyC", "ArrowUp", "ArrowDown"].map((code) => `${PAGE_MOD}+shift+${code}`),
+  "ctrl+Tab", "ctrl+shift+Tab", "alt+KeyN", "alt+KeyT", "alt+KeyB", "alt+shift+KeyN",
+]);
+const pageKey = (d) => [d.ctrl && "ctrl", d.meta && "meta", d.alt && "alt", d.shift && "shift", String(d.code)].filter(Boolean).join("+");
+// The page script's messages: a key pressed in the page, where the page is,
+// and whether it is loading.
 window.addEventListener("message", (e) => {
   if (!e.data || (e.data.claudeMux !== "page" && e.data.claudeMux !== "key")) return;
   const v = [...views.values()].find((x) => x.frame.contentWindow === e.source);
   if (!v) return;
   if (e.data.claudeMux === "key") {
     const d = e.data;
+    if (v.key !== selected || document.activeElement !== v.frame || !PAGE_KEYS.has(pageKey(d))) return;
     window.dispatchEvent(new KeyboardEvent("keydown", { code: d.code, key: d.key, metaKey: !!d.meta, ctrlKey: !!d.ctrl, altKey: !!d.alt, shiftKey: !!d.shift, cancelable: true }));
     return;
   }
@@ -891,9 +912,10 @@ window.addEventListener("message", (e) => {
   }
   v.loading = loading;
   v.ready = true;
+  // The address counts only on the proxy's own origin, so a page can't put
+  // another in the address line (or in Copy address and Open in browser).
   const href = String(e.data.href || "");
-  if (v.local && href.startsWith(v.local)) v.href = v.real + href.slice(v.local.length);
-  else if (href.startsWith("http")) v.href = href;
+  if (v.local && (href === v.local || href.startsWith(v.local + "/"))) v.href = v.real + href.slice(v.local.length);
   render();
 });
 

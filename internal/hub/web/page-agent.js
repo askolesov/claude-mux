@@ -35,6 +35,7 @@
   });
   // claude-mux's keys work while the page has the focus too: the window
   // doesn't see keys pressed in a frame, so the agent hands those on.
+  // The window acts only on the ones it allows (PAGE_KEYS in app.js).
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const MOD_KEYS = new Set(["KeyK", "KeyT", "KeyW", "KeyN", "Comma", "KeyI", "KeyR", "BracketLeft", "BracketRight",
     "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "ArrowUp", "ArrowDown"]);
