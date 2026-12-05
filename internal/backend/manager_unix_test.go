@@ -106,3 +106,51 @@ func TestStartAtOnceRunsOneProcess(t *testing.T) {
 		t.Errorf("%d processes ran, want 1", n)
 	}
 }
+
+// A Restart whose process takes a moment to exit, then a Shutdown (the hub
+// quitting): the old process exiting must not start a new one that Shutdown
+// would wait on forever.
+func TestShutdownDuringRestart(t *testing.T) {
+	dir := t.TempDir()
+	shellOverride = filepath.Join(dir, "sh")
+	t.Cleanup(func() { shellOverride = "" })
+	// It takes a second to exit after the hangup, like a busy program.
+	script := "#!/bin/sh\ntrap 'sleep 1; exit 0' HUP\nwhile :; do sleep 0.1; done\n"
+	if err := os.WriteFile(shellOverride, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := newTestManager(t)
+	s, err := m.Create(KindTerminal, "sh", "", "", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond) // the trap is set
+	if err := m.Restart(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { m.Shutdown(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		s.mu.Lock()
+		if s.proc != nil {
+			s.proc.Kill()
+		}
+		s.mu.Unlock()
+		t.Fatal("Shutdown still waiting after 10 s")
+	}
+	if s.running() {
+		t.Error("a process runs after Shutdown")
+	}
+	// Nothing starts any more: not the tab, not a new one.
+	if err := m.Start(s.ID); !errors.Is(err, errClosing) {
+		t.Errorf("Start after Shutdown: %v", err)
+	}
+	if _, err := m.Create(KindTerminal, "sh2", "", "", Options{}); !errors.Is(err, errClosing) {
+		t.Errorf("Create after Shutdown: %v", err)
+	}
+	if n := len(m.List()); n != 1 {
+		t.Errorf("%d tabs after a refused Create", n)
+	}
+}
