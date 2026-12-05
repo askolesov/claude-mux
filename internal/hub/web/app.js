@@ -843,6 +843,8 @@ async function openPage(key, url) {
     const real = new URL(url), proxied = new URL(local);
     v.real = real.origin;
     v.local = proxied.origin;
+    // An error page drawn earlier (below) would win over src.
+    v.frame.removeAttribute("srcdoc");
     v.frame.src = local;
   } catch (err) {
     v.loading = false;
