@@ -453,7 +453,10 @@ sequenceDiagram
   can't reach the environment's localhost through it.
 - A page in a frame may follow a link or a redirect to any address
   (`frame-src http: https:`); the agent and the address line only follow
-  the proxy's own origin.
+  the proxy's own origin. A frame that loads a page without a word from
+  the agent (another origin, or not HTML) stops the tab's spinner and
+  dims the address line on the last address there, which Back and Reload
+  open again.
 
 ## Stopping, restarting, resuming
 

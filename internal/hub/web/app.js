@@ -582,12 +582,12 @@ function renderPageHead(t) {
     <button class="icon-btn pnav" id="pBack" title="Back (${MOD}[)" aria-label="Back">${ICON("m15 18-6-6 6-6")}</button>
     <button class="icon-btn pnav" id="pFwd" title="Forward (${MOD}])" aria-label="Forward">${ICON("m9 18 6-6-6-6")}</button>
     <button class="icon-btn pnav" id="pReload" title="${v?.loading ? "Stop" : `Reload (${MOD}R)`}" aria-label="${v?.loading ? "Stop" : "Reload"}">${v?.loading ? ICON("M18 6 6 18M6 6l12 12") : ICON("M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5")}</button>
-    <input class="addr" id="pAddr" value="${esc(pageAddress(t))}" spellcheck="false" autocomplete="off" aria-label="Address">
+    <input class="addr${v?.away ? " away" : ""}" id="pAddr" value="${esc(pageAddress(t))}"${v?.away ? ` title="claude-mux can't follow this page (another site, or not a web page): Back or Reload opens this address again"` : ""} spellcheck="false" autocomplete="off" aria-label="Address">
     <button class="icon-btn" id="pOut" title="Open in your default browser" aria-label="Open in your default browser">${ICON("M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5")}</button>${MORE}`;
   syncNav(v);
 }
 function syncNav(v) {
-  if ($("pBack")) $("pBack").disabled = !v?.ready;
+  if ($("pBack")) $("pBack").disabled = !v?.ready && !v?.away;
   if ($("pFwd")) $("pFwd").disabled = !v?.ready;
 }
 
@@ -847,6 +847,11 @@ function dropTerm(key) {
 // to each page tells this window where it is and does back, forward, reload
 // and stop for it (page-agent.js). A frame stays loaded while another tab
 // is shown, as a terminal stays connected.
+// A page off the proxy's origin (a link to another site, a redirect to
+// localhost) or one the proxy adds no script to (not a web page) says
+// nothing: the frame's load with no word from the page since it was asked
+// for marks the tab away (frameLoaded), and Back and Reload then open its
+// last address again.
 function ensureView(key) {
   let v = views.get(key);
   if (v) return v;
@@ -857,10 +862,20 @@ function ensureView(key) {
   frame.setAttribute("allow", "clipboard-read; clipboard-write; fullscreen");
   el.appendChild(frame);
   $("stage").appendChild(el);
-  v = { key, el, frame, real: "", local: "", href: "", loading: true, ready: false, fresh: false, loads: 0 };
+  v = { key, el, frame, real: "", local: "", href: "", loading: true, ready: false, fresh: false, loads: 0, heard: false, away: false };
+  frame.addEventListener("load", () => frameLoaded(v));
   views.set(key, v);
   openPage(key, tab(key)?.url);
   return v;
+}
+// frameLoaded: the frame finished loading a page. The frame's first blank
+// page and an error page drawn here (openPage) don't count.
+function frameLoaded(v) {
+  if (v.heard || !v.frame.hasAttribute("src") || v.frame.hasAttribute("srcdoc")) return;
+  v.loading = false;
+  v.ready = false;
+  v.away = true;
+  render();
 }
 function dropView(key) {
   const v = views.get(key);
@@ -874,6 +889,8 @@ async function openPage(key, url) {
   const v = views.get(key);
   if (!t || !v || !url) return;
   v.loading = true;
+  v.heard = false;
+  v.away = false;
   v.href = url;
   render();
   try {
@@ -900,7 +917,10 @@ function pageAddress(t) {
 function pageCmd(key, cmd) {
   const v = views.get(key);
   if (!v) return;
-  if (cmd === "reload" && !v.ready) { openPage(key, v.href || tab(key)?.url); return; }
+  if ((cmd === "reload" || (cmd === "back" && v.away)) && !v.ready) { openPage(key, v.href || tab(key)?.url); return; }
+  // A page that hasn't spoken yet may not be one that can (ensureView): stop
+  // the spinner at least.
+  if (cmd === "stop" && !v.heard) { v.loading = false; render(); return; }
   v.frame.contentWindow?.postMessage({ claudeMux: cmd }, v.local || "*");
 }
 // goTo opens what was typed in the address line; it becomes the tab's
@@ -954,7 +974,10 @@ window.addEventListener("message", (e) => {
     window.dispatchEvent(new KeyboardEvent("keydown", { code: d.code, key: d.key, metaKey: !!d.meta, ctrlKey: !!d.ctrl, altKey: !!d.alt, shiftKey: !!d.shift, cancelable: true }));
     return;
   }
-  const loading = e.data.state === "loading";
+  // "leaving": the page goes to another, which must speak for itself.
+  v.heard = e.data.state !== "leaving";
+  v.away = false;
+  const loading = e.data.state !== "loaded";
   if (v.loading && !loading) {
     v.loads++;
     // A page that loaded again by itself while another tab was shown (a dev
@@ -964,9 +987,11 @@ window.addEventListener("message", (e) => {
   v.loading = loading;
   v.ready = true;
   // The address counts only on the proxy's own origin, so a page can't put
-  // another in the address line (or in Copy address and Open in browser).
+  // another in the address line (or in Copy address and Open in browser);
+  // and not from a page leaving, which may come after openPage asked for
+  // the next.
   const href = String(e.data.href || "");
-  if (v.local && (href === v.local || href.startsWith(v.local + "/"))) v.href = v.real + href.slice(v.local.length);
+  if (v.heard && v.local && (href === v.local || href.startsWith(v.local + "/"))) v.href = v.real + href.slice(v.local.length);
   render();
 });
 
