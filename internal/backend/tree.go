@@ -201,8 +201,10 @@ func (m *Manager) DeleteGroup(id string) error {
 	kids := m.siblings(id, "")
 	after := g.ID
 	for _, k := range kids {
-		key, _ := m.place(k.id, g.Parent, "", after) // after is always a sibling there: g, then the kid before
-		*k.parent, *k.order = g.Parent, key
+		// after is always a sibling there (g, then the kid before), and k is
+		// in the tree: neither call can fail.
+		key, _ := m.place(k.id, g.Parent, "", after)
+		_ = m.setPlace(k.id, g.Parent, key)
 		after = k.id
 	}
 	m.groups = slices.DeleteFunc(m.groups, func(x *Group) bool { return x == g })

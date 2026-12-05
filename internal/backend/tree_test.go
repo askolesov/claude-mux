@@ -91,6 +91,30 @@ func TestDeleteGroup(t *testing.T) {
 	}
 }
 
+// Deleting a group moves its tabs under their own locks too: the page's View
+// of a tab reads them at the same time (go test -race).
+func TestDeleteGroupWhileViewing(t *testing.T) {
+	m := tree(t)
+	t2 := m.sessions[1]
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = t2.View()
+			}
+		}
+	}()
+	if err := m.DeleteGroup("g1"); err != nil {
+		t.Fatal(err)
+	}
+	close(stop)
+	<-done
+}
+
 func TestCreateGroup(t *testing.T) {
 	m := tree(t)
 	g, err := m.CreateGroup(" new ", "g1", "t2")
