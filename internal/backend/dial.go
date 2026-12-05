@@ -2,10 +2,12 @@ package backend
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,13 +17,21 @@ import (
 // it, so localhost is this machine's: GET /api/dial?addr=host:port answers
 // 101 and from then on the stream carries the TCP connection's bytes both
 // ways, as `ssh -L` would. Only the hub reaches the backend (NewHandler).
+// The 101 says in X-Dialed which IP and port it connected to: the hub dials
+// that for the page's later connections, so a site can't point its name at
+// another address between two of them (DNS rebinding).
 func (h *Handler) dial(c *gin.Context) {
 	addr := c.Query("addr")
-	if _, _, err := net.SplitHostPort(addr); err != nil {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "addr must be host:port"})
 		return
 	}
-	target, err := net.DialTimeout("tcp", addr, 10*time.Second)
+	d := net.Dialer{Timeout: 10 * time.Second}
+	if net.ParseIP(host) == nil {
+		d.Control = func(_, address string, _ syscall.RawConn) error { return dialableByName(address) }
+	}
+	target, err := d.Dial("tcp", addr)
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 		return
@@ -31,7 +41,8 @@ func (h *Handler) dial(c *gin.Context) {
 		_ = target.Close()
 		return
 	}
-	if _, err := conn.Write([]byte("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")); err != nil {
+	answer := "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nX-Dialed: " + target.RemoteAddr().String() + "\r\n\r\n"
+	if _, err := io.WriteString(conn, answer); err != nil {
 		_ = conn.Close()
 		_ = target.Close()
 		return
@@ -43,6 +54,24 @@ func (h *Handler) dial(c *gin.Context) {
 		from = io.MultiReader(bytes.NewReader(append([]byte(nil), head...)), conn)
 	}
 	pipe(conn, from, target)
+}
+
+// dialableByName refuses an address that a name may not lead to: a
+// link-local one (169.254.0.0/16, fe80::/10), where a cloud keeps its
+// metadata service and credentials, or an unspecified one. A site whose name
+// resolves there is a trick; the address itself, typed as an IP, is still
+// dialled. Loopback and private addresses stay open to names: a LAN
+// machine's (devbox:3000) and localhost's are what browser tabs are for.
+func dialableByName(address string) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+		return fmt.Errorf("refusing %s: a name may not lead to a link-local or unspecified address; type the IP to open it", host)
+	}
+	return nil
 }
 
 // pipe copies a and b into each other until either side is done, then
