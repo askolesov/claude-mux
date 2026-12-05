@@ -22,7 +22,7 @@
   }
   window.addEventListener("popstate", () => tell("loaded"));
   window.addEventListener("hashchange", () => tell("loaded"));
-  window.addEventListener("beforeunload", () => tell("loading"));
+  window.addEventListener("beforeunload", () => tell("leaving"));
   if (document.readyState === "complete") tell("loaded");
   else window.addEventListener("load", () => tell("loaded"));
   tell(document.readyState === "complete" ? "loaded" : "loading");

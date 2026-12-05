@@ -281,7 +281,7 @@ func installRelease(ver, dir string, step func(string)) ([]string, error) {
 		asset += ".exe"
 	}
 	file := filepath.Join(dir, ver, asset)
-	err = download(ver, asset, file, func(done, total int64) {
+	err = download(context.Background(), ver, asset, file, func(done, total int64) {
 		step("downloading " + ver + " " + progress(done, total))
 	})
 	if err != nil {

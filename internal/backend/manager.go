@@ -23,6 +23,7 @@ import (
 var (
 	errNotFound = errors.New("no such tab or group")
 	errRunning  = errors.New("the tab is still running")
+	errClosing  = errors.New("claude-mux is shutting down")
 )
 
 // Manager owns the tabs, each running claude, a shell or nothing (a
@@ -39,6 +40,7 @@ type Manager struct {
 	changes stream.Notifier // wakes /api/events
 
 	mu       sync.Mutex
+	closing  bool           // Shutdown began: nothing starts any more
 	global   StartupMessage // before every tab's own message (startupPrompt)
 	claude   Claude         // what CheckClaude last found
 	sessions []*Session
@@ -167,6 +169,9 @@ func (m *Manager) Create(kind Kind, name, parent, after string, o Options) (*Ses
 	s := &Session{SavedTab: SavedTab{ID: newID(), Kind: kind, Name: name, Parent: parent, Cwd: o.Cwd, Args: o.Args, StartupMessage: o.StartupMessage, Shell: o.Shell, URL: o.URL}}
 	m.mu.Lock()
 	err = m.validParent(parent, "")
+	if err == nil && m.closing {
+		err = errClosing
+	}
 	if err == nil {
 		s.Order, err = m.place(s.ID, parent, "", after)
 	}
@@ -192,6 +197,15 @@ func (m *Manager) Start(id string) error {
 	s, err := m.Get(id)
 	if err != nil {
 		return err
+	}
+	// Once Shutdown began, a process started now would outlive it: a
+	// Restart's old process exiting, a claude just installed or a new tab
+	// must start nothing.
+	m.mu.Lock()
+	closing := m.closing
+	m.mu.Unlock()
+	if closing {
+		return errClosing
 	}
 	// Two Starts at once (Enter twice on a dead tab, two windows) must run
 	// one process: the first claims the tab until its process runs (start).
@@ -547,14 +561,31 @@ func (m *Manager) globalMessage() StartupMessage {
 
 // Shutdown hangs up every session and waits for them to exit: the next
 // start resuming a conversation whose old process still runs would fork its
-// transcript. The tabs stay in the state file.
+// transcript. From then on nothing starts (Start). The tabs stay in the state
+// file.
 func (m *Manager) Shutdown() {
-	sessions := m.all()
-	for _, s := range sessions {
-		s.kill()
-	}
-	// kill escalates to SIGKILL after 3s, so this ends.
-	for slices.ContainsFunc(sessions, (*Session).running) {
+	m.mu.Lock()
+	m.closing = true
+	m.mu.Unlock()
+	// A Start that began before closing was set may still bring up a
+	// process: hang up each process as it appears, until none runs and none
+	// is starting. kill escalates to SIGKILL after 3s, so this ends.
+	hungUp := map[*ptyProc]bool{}
+	for {
+		busy := false
+		for _, s := range m.all() {
+			s.mu.Lock()
+			proc, starting := s.proc, s.starting
+			s.mu.Unlock()
+			if proc != nil && !hungUp[proc] {
+				hungUp[proc] = true
+				s.kill()
+			}
+			busy = busy || proc != nil || starting
+		}
+		if !busy {
+			return
+		}
 		time.Sleep(50 * time.Millisecond)
 	}
 }

@@ -391,8 +391,14 @@ func TestBrowseNeedsTheKey(t *testing.T) {
 	if code, body := get(http.DefaultClient, own+"/docs", func(r *http.Request) { r.AddCookie(cookies[0]) }); code != http.StatusOK || body != "secret page" {
 		t.Errorf("with the key: %d %q", code, body)
 	}
+	// Nor does the site get it on a WebSocket.
+	get(http.DefaultClient, own+"/ws", func(r *http.Request) {
+		r.AddCookie(cookies[0])
+		r.Header.Set("Connection", "Upgrade")
+		r.Header.Set("Upgrade", "websocket")
+	})
 	mu.Lock()
-	if len(gotCookie) != 1 || gotCookie[0] != "" {
+	if len(gotCookie) != 2 || gotCookie[0] != "" || gotCookie[1] != "" {
 		t.Errorf("the site got cookies %q", gotCookie)
 	}
 	mu.Unlock()

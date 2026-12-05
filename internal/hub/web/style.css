@@ -203,6 +203,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; backg
 .head .pnav + .pnav { margin-left: -8px; }
 .head .pnav:disabled { color: var(--muted); opacity: .45; }
 .head .addr { flex: 1 1 240px; min-width: 120px; height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--field); font: 12px var(--mono); color: var(--text); }
+.head .addr.away { color: var(--muted); }
 .head .addr:focus { outline: none; border-color: var(--in-focus); color: var(--text); }
 .head .tname { font-weight: 600; font-size: 13px; white-space: nowrap; }
 .head .icon-btn { flex: none; }

@@ -42,14 +42,19 @@ import (
 // this one: a request from another origin that changes something (not a
 // GET or HEAD, or a WebSocket) is refused.
 //
-// Every request to a proxy needs its key, a cookie of its own (keyCookie)
+// Every request to a proxy needs its key, a cookie of its own (keyName)
 // that only the window gets: any program on this machine can reach the
 // port, a container (host.docker.internal) among them, and through it the
 // environment's own localhost. The hub hands the window an entry address
 // with a one-time key (enter) for the page, the proxy trades that for the
 // cookie, HttpOnly, and sends the browser on to the page. The cookie goes to
 // every port of 127.0.0.1 like the rest, so it is named after the proxy's
-// port, and no site gets it: the proxy sends a site only its own cookies.
+// port. No proxied site gets it, since a proxy sends a site only its own
+// cookies, and no backend does, since the hub sends a backend no cookies
+// (newEnv). But the browser also sends it to any other server on
+// 127.0.0.1 that a page happens to request, a container's published port
+// among them; a host per proxy would end that, and break the sites' logins
+// (a web view blocks third-party cookies).
 
 //go:embed web/page-agent.js
 var pageAgent []byte

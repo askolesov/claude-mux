@@ -31,6 +31,10 @@ var validName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,40}$`)
 
 var errNoEnv = errors.New("no such environment")
 
+// quitFor is how long a quitting hub waits for its backends to hang up
+// their tabs: a backend takes about 3 s at most (backend.Manager.Shutdown).
+const quitFor = 10 * time.Second
+
 // Hub runs the environments: local, which is always there, and the ones
 // added in the page, in the order the page shows them, kept in hub.json.
 type Hub struct {
@@ -66,16 +70,16 @@ func New(stateDir string, backends Backends, connectors Connectors, defaultCwd s
 }
 
 func (h *Hub) newEnv(cfg EnvConfig) *Env {
-	prepare := func(step func(string)) ([]string, string, error) {
+	prepare := func(ctx context.Context, step func(string)) ([]string, string, error) {
 		st := h.st.get()
 		args := []string{"-global", st.Settings.StartupMessage.Flag()}
 		if cfg.Kind != KindLocal {
-			return h.connectors.Prepare(cfg, h.backends, args, step)
+			return h.connectors.Prepare(ctx, cfg, h.backends, args, step)
 		}
 		// Installed like any other environment's; the local backend shares
 		// the hub's state directory.
 		plat := runtime.GOOS + "-" + runtime.GOARCH
-		src, ver, err := h.backends.Build(plat, step)
+		src, ver, err := h.backends.Build(ctx, plat, step)
 		if err != nil {
 			return nil, "", err
 		}
@@ -89,7 +93,8 @@ func (h *Hub) newEnv(cfg EnvConfig) *Env {
 // request but the page's own files must carry key, the secret of this start
 // (Handler), and the window does what d offers for its page (nil in the
 // browser). The returned stop closes the backends, which hang up their tabs
-// and resume them on the next start, then the server.
+// and resume them on the next start, then the server; it waits for the
+// backends for quitFor at most.
 func (h *Hub) Start(addr, key string, d *Desktop) (stop func(), err error) {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -123,7 +128,15 @@ func (h *Hub) Start(addr, key string, d *Desktop) (stop func(), err error) {
 			wg.Add(1)
 			go func() { defer wg.Done(); e.Close() }()
 		}
-		wg.Wait()
+		closed := make(chan struct{})
+		go func() { wg.Wait(); close(closed) }()
+		select {
+		case <-closed:
+		case <-time.After(quitFor):
+			// A backend still going reads the end of its stdin, the pipe,
+			// once the hub has exited, and hangs up its tabs then.
+			fmt.Fprintf(os.Stderr, "claude-mux: quitting without waiting more than %s for the backends\n", quitFor)
+		}
 		close(done)
 		h.pages.close(nil)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
