@@ -1045,6 +1045,46 @@ function refresh() {
   if ($("palette").classList.contains("open")) renderPalette();
 }
 
+// keysToIds moves what this browser keeps by environment from the names
+// v0.7 keyed them by to the ids, once the environments are known, and once
+// per browser: the folds ("env:<name>", "g:<name>/<group>"), the selected
+// tab ("<name>/<tab>"), and the last directories the page's step 2 → 3
+// brought in from this browser's storage after the hub had moved its own.
+// Local's id is its name; a name that is another's id, or that two
+// environments share, stays as it is.
+function keysToIds() {
+  if (store.get("mux.keysById") || !envs.length) return;
+  const named = (n) => envs.filter((e) => e.name === n).length === 1 && !envs.some((e) => e.id === n);
+  const ids = new Map(envs.filter((e) => e.id !== e.name && named(e.name)).map((e) => [e.name, e.id]));
+  const move = (k) => {
+    for (const [name, id] of ids) if (k.startsWith(name + "/")) return id + k.slice(name.length);
+    return k;
+  };
+  for (const k of [...collapsed]) {
+    const to = k.startsWith("env:") ? "env:" + (ids.get(k.slice(4)) ?? k.slice(4)) : k.startsWith("g:") ? "g:" + move(k.slice(2)) : k;
+    if (to !== k) { collapsed.delete(k); collapsed.add(to); }
+  }
+  store.set("mux.collapsed", JSON.stringify([...collapsed]));
+  if (pendingSelect) pendingSelect = move(pendingSelect);
+  const kept = store.get("mux.selected");
+  if (kept) store.set("mux.selected", move(kept));
+  try {
+    const own = sessionStorage.getItem("mux.selected");
+    if (own) sessionStorage.setItem("mux.selected", move(own));
+  } catch { /* storage blocked */ }
+  const patch = {};
+  for (const f of ["lastCwd", "lastUrl"]) {
+    const was = page[f] || {};
+    if (!Object.keys(was).some((k) => ids.has(k))) continue;
+    // What is kept by id already wins over a name's.
+    const now = Object.fromEntries(Object.entries(was).filter(([k]) => !ids.has(k)));
+    for (const [k, v] of Object.entries(was)) if (ids.has(k)) now[ids.get(k)] ??= v;
+    patch[f] = now;
+  }
+  if (Object.keys(patch).length) setPage(patch);
+  store.set("mux.keysById", "1");
+}
+
 // streamHub follows the hub's state over one WebSocket: the environments,
 // each with its backend's own state, the update state and the settings. One
 // per window, whatever the environments: a browser holds at most six plain
@@ -1071,6 +1111,7 @@ function streamHub() {
     setTimeout(maybeWhatsNew, 0);
     hubSaved = hub.settings;
     if (!saving) applyHubSettings();
+    keysToIds();
     refresh();
     if ($("setDlg").open && !$("setDlg").contains(document.activeElement?.matches("input, select, textarea") ? document.activeElement : null)) renderSettings();
   };
