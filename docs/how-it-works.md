@@ -466,7 +466,8 @@ drops:
 2. it kills the ones still there after 3 s
 3. it waits until all have exited and only then lets go of its lock. A
    new claude resuming a conversation whose old process still runs would
-   fork the transcript.
+   fork the transcript. Nothing starts meanwhile: not a tab restarting,
+   not a new tab.
 4. it exits. The tabs stay in `backend.json`.
 
 The next backend starts every tab again, with `--resume`. Restart in Tab
