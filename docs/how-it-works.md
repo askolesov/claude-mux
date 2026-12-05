@@ -448,7 +448,8 @@ sequenceDiagram
   (`POST /hub/browse`, with the hub's key) as an entry address,
   `/__claude-mux/enter?key=…&to=…`, with a one-time key that holds for 2
   minutes; the proxy trades it for the cookie and redirects to the page.
-  The proxy sends a site only its own cookies, so no site gets the key.
+  No proxied site gets the key, as a proxy sends a site only its own
+  cookies, and no backend does, as the hub sends a backend no cookies.
   A container or another program reaching the port gets 403, and so
   can't reach the environment's localhost through it.
 - A page in a frame may follow a link or a redirect to any address
@@ -785,7 +786,11 @@ Anything that reaches a backend can start processes as you, so:
   with `Host: 127.0.0.1`) among them. Only the windows the hub opens get
   the key, in the page's address, and `hub.lock` (0600) keeps it for a
   second start and scripts. The hub takes it out of the request before
-  forwarding to a backend and logs it nowhere.
+  forwarding to a backend and logs it nowhere. It doesn't forward the
+  browser's cookies or an `Authorization` either: the browser sends the
+  hub every cookie of 127.0.0.1, the page proxies' keys and the proxied
+  sites' logins among them, and a backend in a container or on another
+  host could replay them.
 - the WebSockets (terminals and `/hub/ws`) keep gorilla's default origin
   check
 - the page has a Content Security Policy (see The page)
@@ -885,6 +890,13 @@ may write to the repository.
   but a malicious page's script can still read another proxied site's
   cookies that aren't HttpOnly, through the browser's own cookie
   accessors or `cookieStore`.
+- Cookies ignore ports, so the browser also sends a proxy's key cookie,
+  and the proxied sites' HttpOnly logins, to any other server on
+  127.0.0.1 that a page requests: a container's published port, for one.
+  Whoever runs it can then use that proxy, and reach that environment's
+  localhost through it. A host of its own per proxy would end this, but
+  a web view blocks such third-party cookies, and the sites' logins would
+  break.
 - On native Windows a terminal tab can't tell what runs in it (see
   Terminal tabs).
 - Claude Code picks its own colours (`/theme`). With a light terminal

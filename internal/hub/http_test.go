@@ -136,7 +136,8 @@ func TestKeyedWebSocket(t *testing.T) {
 }
 
 // The key goes no further than the hub: a backend gets neither the header
-// nor the query.
+// nor the query. Nor does it get the browser's cookies (the page proxies'
+// keys, the logins of the sites they show) or any other credential.
 func TestKeyGoesNoFurther(t *testing.T) {
 	var mu sync.Mutex
 	var got []string
@@ -148,7 +149,7 @@ func TestKeyGoesNoFurther(t *testing.T) {
 	go func() {
 		_ = http.Serve(srv, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			mu.Lock()
-			got = append(got, r.URL.String()+" "+r.Header.Get(KeyHeader))
+			got = append(got, r.URL.String()+" "+r.Header.Get(KeyHeader)+r.Header.Get("Cookie")+r.Header.Get("Authorization"))
 			mu.Unlock()
 		}))
 	}()
@@ -176,8 +177,13 @@ func TestKeyGoesNoFurther(t *testing.T) {
 		}
 		_ = res.Body.Close()
 	}
-	send("/env/d3v60x01/api/state?x=1", func(r *http.Request) { r.Header.Set(KeyHeader, testKey) })
+	credentials := func(r *http.Request) {
+		r.Header.Set("Cookie", "cmux-key-50123=s3cr3t; cmx0a1b2c3d~session=l0g1n")
+		r.Header.Set("Authorization", "Basic dXNlcjpwYXNz")
+	}
+	send("/env/d3v60x01/api/state?x=1", func(r *http.Request) { r.Header.Set(KeyHeader, testKey); credentials(r) })
 	send("/env/d3v60x01/api/sessions/s1/term?key="+testKey, func(r *http.Request) {
+		credentials(r)
 		r.Header.Set("Connection", "Upgrade")
 		r.Header.Set("Upgrade", "websocket")
 	})
@@ -187,8 +193,8 @@ func TestKeyGoesNoFurther(t *testing.T) {
 		t.Fatalf("the backend got %q", got)
 	}
 	for _, g := range got {
-		if strings.Contains(g, testKey) {
-			t.Errorf("the backend got the key: %q", g)
+		if strings.Contains(g, testKey) || strings.Contains(g, "s3cr3t") || strings.Contains(g, "l0g1n") || strings.Contains(g, "Basic") {
+			t.Errorf("the backend got a credential: %q", g)
 		}
 	}
 	if got[0] != "/api/state?x=1 " {

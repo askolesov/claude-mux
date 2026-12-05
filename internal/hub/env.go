@@ -113,6 +113,13 @@ func newEnv(cfg EnvConfig, prepare func(step func(string)) ([]string, string, er
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.Out.URL.Scheme, r.Out.URL.Host = "http", "backend"
 			r.Out.Host = r.In.Host
+			// The browser sends the hub every cookie of 127.0.0.1, whatever
+			// the port: the page proxies' keys and the logins of the sites
+			// they show. The backend's API uses no cookies and no other
+			// credentials, and a backend in a container or on another
+			// machine could replay them.
+			r.Out.Header.Del("Cookie")
+			r.Out.Header.Del("Authorization")
 		},
 		// Every request and every terminal is a stream of the pipe.
 		Transport: &http.Transport{
