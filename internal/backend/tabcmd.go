@@ -2,6 +2,7 @@ package backend
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -67,10 +69,14 @@ func tabClientFromEnv() (*tabClient, error) {
 	if hook == "" {
 		return nil, errors.New("not in a claude-mux tab (CLAUDE_MUX_HOOK isn't set)")
 	}
+	notOurs := fmt.Errorf("CLAUDE_MUX_HOOK isn't a claude-mux address: %q", hook)
 	u, err := url.Parse(hook)
+	if err != nil {
+		return nil, notOurs
+	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if err != nil || len(parts) != 3 || parts[0] != "hook" {
-		return nil, fmt.Errorf("CLAUDE_MUX_HOOK isn't a claude-mux address: %q", hook)
+	if len(parts) != 3 || parts[0] != "hook" {
+		return nil, notOurs
 	}
 	return &tabClient{base: u.Scheme + "://" + u.Host + "/cli/" + parts[1], self: parts[2], http: &http.Client{Timeout: 30 * time.Second}}, nil
 }
@@ -103,10 +109,6 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 		printTree(out, tree, c.self)
 		return nil
 	case "new":
-		kind := "claude"
-		if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
-			kind, rest = rest[0], rest[1:]
-		}
 		fs := flag.NewFlagSet("tab new", flag.ContinueOnError)
 		name := fs.String("name", "", "its name")
 		cwd := fs.String("cwd", "", "its directory (default: the environment's)")
@@ -116,8 +118,17 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 		message := fs.String("message", "", "claude's startup message")
 		shell := fs.String("shell", "", "a terminal's command")
 		addr := fs.String("url", "", "a browser tab's address")
-		if err := fs.Parse(rest); err != nil {
+		pos, err := parseArgs(fs, rest)
+		if err != nil {
 			return err
+		}
+		kind := "claude"
+		switch len(pos) {
+		case 0:
+		case 1:
+			kind = pos[0]
+		default:
+			return errors.New("usage: tab new [claude|terminal|browser] [flags]")
 		}
 		if *cwd == "" && kind != "browser" {
 			*cwd, _ = os.Getwd()
@@ -143,26 +154,26 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 	case "send":
 		fs := flag.NewFlagSet("tab send", flag.ContinueOnError)
 		noEnter := fs.Bool("no-enter", false, "type the text without pressing Enter")
-		target, rest := firstArg(rest)
-		if err := fs.Parse(rest); err != nil {
+		pos, err := parseArgs(fs, rest)
+		if err != nil {
 			return err
 		}
-		if target == "" || fs.NArg() == 0 {
+		if len(pos) < 2 {
 			return errors.New("usage: tab send TAB TEXT [--no-enter]")
 		}
-		text := strings.Join(fs.Args(), " ")
-		return c.call(http.MethodPost, "/tabs/"+url.PathEscape(c.ref(target))+"/send", map[string]any{"text": text, "enter": !*noEnter}, nil)
+		text := strings.Join(pos[1:], " ")
+		return c.call(http.MethodPost, "/tabs/"+url.PathEscape(c.ref(pos[0]))+"/send", map[string]any{"text": text, "enter": !*noEnter}, nil)
 	case "screen":
 		fs := flag.NewFlagSet("tab screen", flag.ContinueOnError)
 		lines := fs.Int("lines", 40, "how many lines")
-		target, rest := firstArg(rest)
-		if err := fs.Parse(rest); err != nil {
+		pos, err := parseArgs(fs, rest)
+		if err != nil {
 			return err
 		}
-		if target == "" {
+		if len(pos) != 1 {
 			return errors.New("usage: tab screen TAB [--lines N]")
 		}
-		res, err := c.http.Get(c.base + "/tabs/" + url.PathEscape(c.ref(target)) + fmt.Sprintf("/screen?lines=%d", *lines))
+		res, err := c.http.Get(c.base + "/tabs/" + url.PathEscape(c.ref(pos[0])) + fmt.Sprintf("/screen?lines=%d", *lines))
 		if err != nil {
 			return err
 		}
@@ -176,15 +187,25 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 	return fmt.Errorf("no command %q; see `tab --help`", cmd)
 }
 
-// firstArg takes the first argument that isn't a flag, so flags may come
-// before or after it.
-func firstArg(args []string) (string, []string) {
-	for i, a := range args {
-		if !strings.HasPrefix(a, "-") {
-			return a, append(append([]string{}, args[:i]...), args[i+1:]...)
+// parseArgs parses fs's flags wherever they are among args, before or
+// after the other arguments, and returns those others in order. A flag
+// that takes a value takes the argument after it; after "--" everything is
+// an argument.
+func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
 		}
+		rest := fs.Args()
+		if len(rest) == 0 {
+			return pos, nil
+		}
+		if n := len(args) - len(rest); n > 0 && args[n-1] == "--" {
+			return append(pos, rest...), nil
+		}
+		pos, args = append(pos, rest[0]), rest[1:]
 	}
-	return "", args
 }
 
 // call sends a JSON request and reads the JSON answer into v.
@@ -244,11 +265,7 @@ func printTree(out io.Writer, tree TreeView, self string) {
 				list = append(list, item{tab: &tree.Tabs[i], order: tree.Tabs[i].Order})
 			}
 		}
-		for i := 1; i < len(list); i++ {
-			for j := i; j > 0 && list[j].order < list[j-1].order; j-- {
-				list[j], list[j-1] = list[j-1], list[j]
-			}
-		}
+		slices.SortStableFunc(list, func(a, b item) int { return cmp.Compare(a.order, b.order) })
 		return list
 	}
 	var walk func(parent string, depth int)
