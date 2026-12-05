@@ -559,6 +559,10 @@ func (m *Manager) globalMessage() StartupMessage {
 	return m.global
 }
 
+// shutdownGrace is how long Shutdown waits after its last hangup: kill's
+// SIGKILL comes after 3 s, and a killed process's exit after outputDrain.
+var shutdownGrace = 6 * time.Second
+
 // Shutdown hangs up every session and waits for them to exit: the next
 // start resuming a conversation whose old process still runs would fork its
 // transcript. From then on nothing starts (Start). The tabs stay in the state
@@ -569,8 +573,11 @@ func (m *Manager) Shutdown() {
 	m.mu.Unlock()
 	// A Start that began before closing was set may still bring up a
 	// process: hang up each process as it appears, until none runs and none
-	// is starting. kill escalates to SIGKILL after 3s, so this ends.
+	// is starting. kill escalates to SIGKILL after 3s, so this ends; should
+	// a process outlive even that, Shutdown gives up on it after
+	// shutdownGrace, so that the backend still exits and frees its lock.
 	hungUp := map[*ptyProc]bool{}
+	last := time.Now()
 	for {
 		busy := false
 		for _, s := range m.all() {
@@ -579,11 +586,16 @@ func (m *Manager) Shutdown() {
 			s.mu.Unlock()
 			if proc != nil && !hungUp[proc] {
 				hungUp[proc] = true
+				last = time.Now()
 				s.kill()
 			}
 			busy = busy || proc != nil || starting
 		}
 		if !busy {
+			return
+		}
+		if time.Since(last) > shutdownGrace {
+			fmt.Fprintln(os.Stderr, "shutting down: a tab's process still runs after it was killed; leaving it")
 			return
 		}
 		time.Sleep(50 * time.Millisecond)

@@ -20,12 +20,18 @@ import (
 // in-memory pipe, as a real one does over its stdio.
 func connectedEnv(t *testing.T) *Env {
 	t.Helper()
+	return envServedBy(t, backend.NewHandler(&backend.Manager{}))
+}
+
+// envServedBy is an environment whose backend is h, over an in-memory pipe.
+func envServedBy(t *testing.T, h http.Handler) *Env {
+	t.Helper()
 	a, b := net.Pipe()
 	srv, err := yamux.Server(b, yamux.DefaultConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { _ = http.Serve(srv, backend.NewHandler(&backend.Manager{})) }()
+	go func() { _ = http.Serve(srv, h) }()
 	client, err := yamux.Client(a, yamux.DefaultConfig())
 	if err != nil {
 		t.Fatal(err)
@@ -143,6 +149,79 @@ func TestBrowseNothingListening(t *testing.T) {
 	_ = res.Body.Close()
 	if res.StatusCode != http.StatusBadGateway || !strings.Contains(string(body), "from devbox") {
 		t.Errorf("%d %s", res.StatusCode, body)
+	}
+}
+
+// A site's name is resolved once per proxy: a site that points its name at
+// another address after the first connection (DNS rebinding) still gets
+// every later connection at the first one's.
+func TestBrowsePinsTheFirstAddress(t *testing.T) {
+	site := func(name string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Connection", "close") // every request a new connection
+			_, _ = io.WriteString(w, name)
+		}))
+	}
+	first, second := site("first"), site("second")
+	defer first.Close()
+	defer second.Close()
+	// The backend resolves rebind.test to the first site once, then to the
+	// second; it dials an IP as it is, and says where it connected.
+	var mu sync.Mutex
+	var asked []string
+	lookups := 0
+	dialer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		addr := r.URL.Query().Get("addr")
+		mu.Lock()
+		asked = append(asked, addr)
+		if host, _, _ := net.SplitHostPort(addr); net.ParseIP(host) == nil {
+			addr = first.Listener.Addr().String()
+			if lookups > 0 {
+				addr = second.Listener.Addr().String()
+			}
+			lookups++
+		}
+		mu.Unlock()
+		target, err := net.Dial("tcp", addr)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			_ = target.Close()
+			return
+		}
+		_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nX-Dialed: "+target.RemoteAddr().String()+"\r\n\r\n")
+		go func() { _, _ = io.Copy(target, conn); _ = target.Close() }()
+		_, _ = io.Copy(conn, target)
+		_ = conn.Close()
+	})
+	e := envServedBy(t, dialer)
+	var ps pages
+	defer ps.close(nil)
+	local, err := ps.open(e, "http://rebind.test:8080/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := browser()
+	for i := range 3 {
+		res, err := b.Get(local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if string(body) != "first" {
+			t.Errorf("request %d reached %q", i, body)
+		}
+		local = origin(local) + "/"
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	pinned := first.Listener.Addr().String()
+	if len(asked) != 3 || asked[0] != "rebind.test:8080" || asked[1] != pinned || asked[2] != pinned {
+		t.Errorf("dialled %q, want the name once, then %s", asked, pinned)
 	}
 }
 
