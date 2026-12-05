@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,8 +85,9 @@ func (u *updater) keepCurrent() error {
 			installed = st.ModTime()
 		}
 	}
-	data, _ := json.Marshal(Kept{Version: u.current, Installed: installed}) // a string and a time: can't fail
-	return os.WriteFile(filepath.Join(dir, "kept.json"), data, 0o600)
+	return fsutil.WriteFile(filepath.Join(dir, "kept.json"), 0o600, func(w io.Writer) error {
+		return json.NewEncoder(w).Encode(Kept{Version: u.current, Installed: installed})
+	})
 }
 
 // keptAll lists the kept versions, the most recently installed first.

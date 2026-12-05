@@ -19,3 +19,14 @@ func TestPlatform(t *testing.T) {
 		}
 	}
 }
+
+func TestShellEndsSSHOptions(t *testing.T) {
+	run, err := Connectors{SSH: []string{"ssh"}}.shell(EnvConfig{Kind: KindSSH, Target: "-oProxyCommand=x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv := run("true")
+	if n := len(argv); n < 3 || argv[n-3] != "--" || argv[n-2] != "-oProxyCommand=x" {
+		t.Errorf("%q", argv)
+	}
+}
