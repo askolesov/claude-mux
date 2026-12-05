@@ -1,0 +1,314 @@
+package hub
+
+import (
+	"bytes"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
+	"github.com/hashicorp/yamux"
+)
+
+const testKey = "K3YK3YK3YK3YK3YK3YK3YK3YK3"
+
+// withKey is h's handler for requests that carry the hub's key, as the
+// page's do.
+func withKey(h *Hub) http.Handler {
+	handler := h.Handler(testKey, nil)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(KeyHeader, testKey)
+		handler.ServeHTTP(w, r)
+	})
+}
+
+// routePath fills a route's parameters in.
+func routePath(route string) string {
+	return strings.NewReplacer(":id", "local", ":kind", "ssh", "*path", "api/state", "*filepath", "xterm.js").Replace(route)
+}
+
+// Every route but the page's own files refuses a request without the key,
+// or with another, or with it in the query of a request that isn't a
+// WebSocket; and a hub given no key refuses them all.
+func TestKeyed(t *testing.T) {
+	h, err := New(t.TempDir(), Backends{}, Connectors{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := map[string]bool{"/": true, "/app.js": true, "/style.css": true, "/vendor/*filepath": true}
+	routes := h.Handler(testKey, nil).(*gin.Engine).Routes()
+	if len(routes) < 20 {
+		t.Fatalf("only %d routes", len(routes))
+	}
+	for _, key := range []string{testKey, ""} {
+		handler := h.Handler(key, nil)
+		for _, rt := range routes {
+			if public[rt.Path] {
+				continue
+			}
+			for name, set := range map[string]func(*http.Request){
+				"no key":           func(*http.Request) {},
+				"another key":      func(r *http.Request) { r.Header.Set(KeyHeader, "K3Y") },
+				"the key in query": func(r *http.Request) { r.URL.RawQuery = "key=" + testKey },
+				"a WebSocket with another key": func(r *http.Request) {
+					r.Header.Set("Connection", "Upgrade")
+					r.Header.Set("Upgrade", "websocket")
+					r.URL.RawQuery = "key=K3Y"
+				},
+			} {
+				req := httptest.NewRequest(rt.Method, "http://127.0.0.1:7777"+routePath(rt.Path), nil)
+				set(req)
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				if rec.Code != http.StatusForbidden {
+					t.Errorf("hub key %q: %s %s, %s: %d", key, rt.Method, rt.Path, name, rec.Code)
+				}
+			}
+		}
+	}
+	// With the key it goes through.
+	handler := h.Handler(testKey, nil)
+	for _, path := range []string{"/hub/info", "/hub/targets/ssh"} {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7777"+path, nil)
+		req.Header.Set(KeyHeader, testKey)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s with the key: %d", path, rec.Code)
+		}
+	}
+}
+
+// The state stream, a WebSocket, takes the key in its query and refuses
+// one without it, as a container reaching the port would send it.
+func TestKeyedWebSocket(t *testing.T) {
+	h, err := New(t.TempDir(), Backends{}, Connectors{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h.Handler(testKey, nil))
+	defer srv.Close()
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/hub/ws"
+	for _, c := range []struct {
+		name, query string
+		header      http.Header
+		ok          bool
+	}{
+		{"no key", "", nil, false},
+		{"another key", "?key=K3Y", nil, false},
+		{"Host 127.0.0.1, no Origin, no key", "", http.Header{"Host": {"127.0.0.1:7777"}}, false},
+		{"the key in the query", "?key=" + testKey, nil, true},
+		{"the key in the header", "", http.Header{KeyHeader: {testKey}}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ws, res, err := websocket.DefaultDialer.Dial(url+c.query, c.header)
+			if res != nil {
+				_ = res.Body.Close()
+			}
+			if c.ok {
+				if err != nil {
+					t.Fatalf("refused: %v", err)
+				}
+				var got struct {
+					Desktop *bool `json:"desktop"`
+				}
+				if err := ws.ReadJSON(&got); err != nil || got.Desktop == nil || *got.Desktop {
+					t.Errorf("state %+v, %v; want desktop false", got, err)
+				}
+				_ = ws.Close()
+				return
+			}
+			if err == nil || res == nil || res.StatusCode != http.StatusForbidden {
+				t.Errorf("got in: %v", err)
+				if ws != nil {
+					_ = ws.Close()
+				}
+			}
+		})
+	}
+}
+
+// The key goes no further than the hub: a backend gets neither the header
+// nor the query.
+func TestKeyGoesNoFurther(t *testing.T) {
+	var mu sync.Mutex
+	var got []string
+	a, b := net.Pipe()
+	srv, err := yamux.Server(b, yamux.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		_ = http.Serve(srv, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			got = append(got, r.URL.String()+" "+r.Header.Get(KeyHeader))
+			mu.Unlock()
+		}))
+	}()
+	client, err := yamux.Client(a, yamux.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close(); _ = srv.Close() }()
+	h, err := New(t.TempDir(), Backends{}, Connectors{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(EnvConfig{ID: "d3v60x01", Name: "devbox", Kind: KindSSH}, nil, nil, func() {})
+	e.session = client
+	h.envs = append(h.envs, e)
+	hub := httptest.NewServer(h.Handler(testKey, nil))
+	defer hub.Close()
+	send := func(path string, set func(*http.Request)) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, hub.URL+path, nil)
+		set(req)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+	}
+	send("/env/d3v60x01/api/state?x=1", func(r *http.Request) { r.Header.Set(KeyHeader, testKey) })
+	send("/env/d3v60x01/api/sessions/s1/term?key="+testKey, func(r *http.Request) {
+		r.Header.Set("Connection", "Upgrade")
+		r.Header.Set("Upgrade", "websocket")
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 2 {
+		t.Fatalf("the backend got %q", got)
+	}
+	for _, g := range got {
+		if strings.Contains(g, testKey) {
+			t.Errorf("the backend got the key: %q", g)
+		}
+	}
+	if got[0] != "/api/state?x=1 " {
+		t.Errorf("the backend got %q, want the rest of the request", got[0])
+	}
+}
+
+// The window's own requests reach what it does for the page, with the key
+// and from its own origin only; in the browser there is nothing to reach.
+func TestDesktop(t *testing.T) {
+	h, err := New(t.TempDir(), Backends{}, Connectors{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	d := &Desktop{
+		Notify:    func(title, body string) { calls = append(calls, "notify "+title+": "+body) },
+		Open:      func(link string) error { calls = append(calls, "open "+link); return nil },
+		Paths:     func(from string) []string { calls = append(calls, "paths "+from); return []string{"/tmp/a b.png"} },
+		Badge:     func(label string) { calls = append(calls, "badge "+label) },
+		NewWindow: func() { calls = append(calls, "window") },
+	}
+	call := func(handler http.Handler, path, body, origin string, key bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7777/hub/desktop/"+path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if key {
+			req.Header.Set(KeyHeader, testKey)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	handler := h.Handler(testKey, d)
+	own := "http://127.0.0.1:7777"
+	for _, c := range []struct{ path, body, want string }{
+		{"notify", `{"title":"build","body":"needs you"}`, "notify build: needs you"},
+		{"open", `{"url":"https://example.com/"}`, "open https://example.com/"},
+		{"paths", `{"from":"drag"}`, "paths drag"},
+		{"badge", `{"label":"2"}`, "badge 2"},
+		{"window", "", "window"},
+	} {
+		calls = nil
+		if rec := call(handler, c.path, c.body, own, true); rec.Code/100 != 2 || len(calls) != 1 || calls[0] != c.want {
+			t.Errorf("%s: %d %s, calls %q", c.path, rec.Code, rec.Body, calls)
+		}
+	}
+	if rec := call(handler, "paths", `{"from":"clipboard"}`, own, true); !strings.Contains(rec.Body.String(), `"paths":["/tmp/a b.png"]`) {
+		t.Errorf("paths answered %s", rec.Body)
+	}
+	calls = nil
+	if rec := call(handler, "paths", `{"from":"disk"}`, own, true); rec.Code != http.StatusBadRequest {
+		t.Errorf("paths from anywhere: %d", rec.Code)
+	}
+	// A browser tab's page is a frame of another origin on 127.0.0.1.
+	if rec := call(handler, "window", "", "http://127.0.0.1:49152", true); rec.Code != http.StatusForbidden {
+		t.Errorf("from a page proxy's origin: %d", rec.Code)
+	}
+	if rec := call(handler, "window", "", "", false); rec.Code != http.StatusForbidden {
+		t.Errorf("without the key: %d", rec.Code)
+	}
+	if len(calls) != 0 {
+		t.Errorf("called %q", calls)
+	}
+	if rec := call(h.Handler(testKey, nil), "window", "", own, true); rec.Code != http.StatusNotFound {
+		t.Errorf("in the browser: %d", rec.Code)
+	}
+}
+
+// The key shows in nothing the hub writes: its own output and a request's
+// on the way.
+func TestKeyNotLogged(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := os.Stderr
+	os.Stderr = w
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	out := make(chan []byte)
+	go func() { b, _ := io.ReadAll(r); out <- b }()
+
+	h, err := New(t.TempDir(), Backends{}, Connectors{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	stop, err := h.Start(addr, testKey, nil)
+	if err != nil {
+		os.Stderr = stderr
+		t.Fatal(err)
+	}
+	for _, key := range []string{testKey, "K3Y"} {
+		ws, res, err := websocket.DefaultDialer.Dial("ws://"+addr+"/hub/ws?key="+key, nil)
+		if err == nil {
+			_ = ws.Close()
+		}
+		if res != nil {
+			_ = res.Body.Close()
+		}
+	}
+	stop()
+	os.Stderr = stderr
+	_ = w.Close()
+	all := append(<-out, logged.Bytes()...)
+	if len(all) == 0 {
+		t.Fatal("the hub wrote nothing: the test sees nothing")
+	}
+	if bytes.Contains(all, []byte(testKey)) {
+		t.Errorf("the key in the output: %s", all)
+	}
+}

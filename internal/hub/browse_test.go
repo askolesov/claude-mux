@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -35,6 +36,19 @@ func connectedEnv(t *testing.T) *Env {
 	return e
 }
 
+// browser is an HTTP client with a cookie jar like a browser's: one for
+// every port of a host.
+func browser() *http.Client {
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{Jar: jar}
+}
+
+// origin is the scheme and host of an address.
+func origin(addr string) string {
+	u, _ := url.Parse(addr)
+	return u.Scheme + "://" + u.Host
+}
+
 func TestBrowseThroughTheBackend(t *testing.T) {
 	var gotHost string
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -58,14 +72,16 @@ func TestBrowseThroughTheBackend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(local, "http://127.0.0.1:") || !strings.HasSuffix(local, "/home?q=1#top") {
-		t.Fatalf("local address %q", local)
+	if !strings.HasPrefix(local, "http://127.0.0.1:") || !strings.Contains(local, enterPath+"?key=") ||
+		!strings.HasSuffix(local, "&to=%2Fhome%3Fq%3D1#top") {
+		t.Fatalf("entry address %q", local)
 	}
-	if again, _ := ps.open(e, site.URL+"/other"); !strings.HasPrefix(again, strings.TrimSuffix(local, "/home?q=1#top")) {
+	if again, _ := ps.open(e, site.URL+"/other"); origin(again) != origin(local) {
 		t.Errorf("same origin, another port: %q", again)
 	}
 
-	res, err := http.Get(strings.TrimSuffix(local, "#top"))
+	b := browser()
+	res, err := b.Get(strings.TrimSuffix(local, "#top"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,8 +100,8 @@ func TestBrowseThroughTheBackend(t *testing.T) {
 		t.Errorf("cookie %q", c)
 	}
 
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	base := strings.TrimSuffix(local, "/home?q=1#top")
+	client := &http.Client{Jar: b.Jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	base := origin(local)
 	res, err = client.Get(base + "/login")
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +135,7 @@ func TestBrowseNothingListening(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := http.Get(local)
+	res, err := browser().Get(local)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +214,7 @@ func TestBrowseCookiesKeepToTheirSite(t *testing.T) {
 
 	// The agent reads and writes document.cookie with the same prefix.
 	local, _ := ps.open(e, a.URL+"/")
-	res, err := http.Get(strings.TrimSuffix(local, "/") + agentPath)
+	res, err := client.Get(origin(local) + agentPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +279,13 @@ func TestBrowseRefusesWritesFromOtherOrigins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	own := strings.TrimSuffix(local, "/")
+	b := browser()
+	if res, err := b.Get(local); err != nil {
+		t.Fatal(err)
+	} else {
+		_ = res.Body.Close()
+	}
+	own := origin(local)
 	for _, c := range []struct {
 		name, method, origin string
 		upgrade              bool
@@ -277,7 +299,7 @@ func TestBrowseRefusesWritesFromOtherOrigins(t *testing.T) {
 		{"a WebSocket from another proxy", "GET", "http://127.0.0.1:1", true, http.StatusForbidden},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			req, _ := http.NewRequest(c.method, local, nil)
+			req, _ := http.NewRequest(c.method, own+"/", nil)
 			if c.origin != "" {
 				req.Header.Set("Origin", c.origin)
 			}
@@ -285,7 +307,7 @@ func TestBrowseRefusesWritesFromOtherOrigins(t *testing.T) {
 				req.Header.Set("Connection", "Upgrade")
 				req.Header.Set("Upgrade", "websocket")
 			}
-			res, err := http.DefaultClient.Do(req)
+			res, err := b.Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -294,6 +316,116 @@ func TestBrowseRefusesWritesFromOtherOrigins(t *testing.T) {
 				t.Errorf("got %d, want %d", res.StatusCode, c.want)
 			}
 		})
+	}
+}
+
+// A proxy serves only a browser that came in through an entry address: one
+// without its key cookie gets nothing, the site never sees the cookie, and
+// an entry address works once, for a while, and leads only to the proxy.
+func TestBrowseNeedsTheKey(t *testing.T) {
+	var gotCookie []string
+	var mu sync.Mutex
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gotCookie = append(gotCookie, r.Header.Get("Cookie"))
+		mu.Unlock()
+		_, _ = io.WriteString(w, "secret page")
+	}))
+	defer site.Close()
+	e := connectedEnv(t)
+	var ps pages
+	defer ps.close(nil)
+	local, err := ps.open(e, site.URL+"/docs?q=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := origin(local)
+	get := func(c *http.Client, addr string, set func(*http.Request)) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, addr, nil)
+		if set != nil {
+			set(req)
+		}
+		res, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		return res.StatusCode, string(body)
+	}
+	// What a container reaching the port sends: the right Host, no key.
+	for _, path := range []string{"/docs", agentPath, "/ws"} {
+		code, _ := get(http.DefaultClient, own+path, func(r *http.Request) {
+			if path == "/ws" {
+				r.Header.Set("Connection", "Upgrade")
+				r.Header.Set("Upgrade", "websocket")
+			}
+		})
+		if code != http.StatusForbidden {
+			t.Errorf("%s without the key: %d", path, code)
+		}
+	}
+	if code, _ := get(http.DefaultClient, own+"/docs", func(r *http.Request) {
+		r.AddCookie(&http.Cookie{Name: "cmux-key-" + strings.TrimPrefix(own, "http://127.0.0.1:"), Value: "K3Y"})
+	}); code != http.StatusForbidden {
+		t.Errorf("with another key: %d", code)
+	}
+
+	// The entry address sets the cookie and leads to the page.
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, _ := http.NewRequest(http.MethodGet, local, nil)
+	res, err := noFollow.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	cookies := res.Cookies()
+	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/docs?q=1" || len(cookies) != 1 {
+		t.Fatalf("entry: %d to %q, cookies %v", res.StatusCode, res.Header.Get("Location"), cookies)
+	}
+	if c := cookies[0]; !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" ||
+		c.Name != "cmux-key-"+strings.TrimPrefix(own, "http://127.0.0.1:") {
+		t.Errorf("key cookie %+v", c)
+	}
+	if code, body := get(http.DefaultClient, own+"/docs", func(r *http.Request) { r.AddCookie(cookies[0]) }); code != http.StatusOK || body != "secret page" {
+		t.Errorf("with the key: %d %q", code, body)
+	}
+	mu.Lock()
+	if len(gotCookie) != 1 || gotCookie[0] != "" {
+		t.Errorf("the site got cookies %q", gotCookie)
+	}
+	mu.Unlock()
+
+	// Once only.
+	if code, _ := get(browser(), local, nil); code != http.StatusForbidden {
+		t.Errorf("an entry address again: %d", code)
+	}
+	// Not after a while.
+	stale, _ := ps.open(e, site.URL+"/")
+	p := ps.all[pageKey(e, &url.URL{Scheme: "http", Host: strings.TrimPrefix(site.URL, "http://")})]
+	p.mu.Lock()
+	for k := range p.entries {
+		p.entries[k] = time.Now().Add(-time.Second)
+	}
+	p.mu.Unlock()
+	if code, _ := get(browser(), stale, nil); code != http.StatusForbidden {
+		t.Errorf("a stale entry address: %d", code)
+	}
+	// Only to the proxy itself.
+	for _, to := range []string{"//evil.example/x", "/\\evil.example", "https://evil.example/"} {
+		entry, _ := ps.open(e, site.URL+"/")
+		entry, _, _ = strings.Cut(entry, "&to=")
+		entry += "&to=" + url.QueryEscape(to)
+		req, _ := http.NewRequest(http.MethodGet, entry, nil)
+		res, err := noFollow.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if loc := res.Header.Get("Location"); loc != "/" {
+			t.Errorf("to %q led to %q", to, loc)
+		}
 	}
 }
 
@@ -318,10 +450,16 @@ func TestBrowseAgentOnlyInABody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := strings.TrimSuffix(local, "/")
+	b := browser()
+	if res, err := b.Get(local); err != nil {
+		t.Fatal(err)
+	} else {
+		_ = res.Body.Close()
+	}
+	base := origin(local)
 	for _, c := range []struct{ method, path string }{{"HEAD", "/"}, {"GET", "/same"}, {"GET", "/none"}} {
 		req, _ := http.NewRequest(c.method, base+c.path, nil)
-		res, err := http.DefaultClient.Do(req)
+		res, err := b.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}

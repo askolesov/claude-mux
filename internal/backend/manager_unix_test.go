@@ -3,7 +3,11 @@
 package backend
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -52,5 +56,53 @@ func TestFollowNameClearsOurPendingName(t *testing.T) {
 	defer s.mu.Unlock()
 	if s.pendingName != "" {
 		t.Errorf("pending name %q after claude reported it", s.pendingName)
+	}
+}
+
+// Starts that race (Enter twice on a dead tab, two windows) run one process:
+// the others are told it is running.
+func TestStartAtOnceRunsOneProcess(t *testing.T) {
+	dir := t.TempDir()
+	launches := filepath.Join(dir, "launches")
+	shellOverride = filepath.Join(dir, "sh")
+	if err := os.WriteFile(shellOverride, []byte("#!/bin/sh\necho x >> "+launches+"\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { shellOverride = "" })
+	m := newTestManager(t)
+	s, err := m.Create(KindTerminal, "sh", "", "", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.kill()
+	waitFor(t, "the exit", func() bool { return !s.running() })
+	_ = os.Remove(launches)
+
+	errs := make([]error, 8)
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Go(func() { errs[i] = m.Start(s.ID) })
+	}
+	wg.Wait()
+	started := 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			started++
+		case !errors.Is(err, errRunning):
+			t.Errorf("a Start failed: %v", err)
+		}
+	}
+	if started != 1 {
+		t.Errorf("%d Starts ran a process, want 1", started)
+	}
+	count := func() int {
+		out, _ := os.ReadFile(launches)
+		return strings.Count(string(out), "x")
+	}
+	waitFor(t, "the process", func() bool { return count() > 0 })
+	time.Sleep(500 * time.Millisecond) // time for a second one to show up
+	if n := count(); n != 1 {
+		t.Errorf("%d processes ran, want 1", n)
 	}
 }

@@ -41,4 +41,8 @@ func TestStartupMessageValidate(t *testing.T) {
 	if err := (StartupMessage{Message: strings.Repeat("x", MaxStartupMessage+1)}).Validate(); err == nil {
 		t.Error("took a message over the cap")
 	}
+	// Characters, as the page's maxlength counts them, not bytes.
+	if err := (StartupMessage{Message: strings.Repeat("я", MaxStartupMessage)}).Validate(); err != nil {
+		t.Errorf("a message of %d Cyrillic letters: %v", MaxStartupMessage, err)
+	}
 }

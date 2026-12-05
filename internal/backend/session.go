@@ -55,6 +55,7 @@ type Session struct {
 	unseen      bool
 	branch      string // the git branch of Cwd, if it is in a repository
 	restarting  bool   // the next exit starts it again
+	starting    bool   // a Start claimed the tab and its process isn't running yet
 	started     bool   // a SessionStart came since the process started (ApplyHook)
 	runsClaude  bool   // a terminal running a claude typed there (inshell.go)
 	hooked      bool   // that claude's hooks reach the tab: they, not its output, say its status
@@ -139,6 +140,7 @@ func (s *Session) start(path string, args []string, env []string, onExit func())
 	}
 	s.mu.Lock()
 	s.proc = proc
+	s.starting = false
 	s.startedAt = time.Now()
 	s.scrollback = nil
 	s.started = false

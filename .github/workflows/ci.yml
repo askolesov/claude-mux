@@ -86,6 +86,9 @@ jobs:
       - run: go vet ./cmd/...
       - run: go build -o /dev/null ./cmd/hub
       - run: go test ./cmd/...
+      # The backend's ConPTY start (pty_windows.go); its other tests run on
+      # Linux and macOS.
+      - run: go test -run TestStartPty ./internal/backend/
       # The window's files for Windows and Linux (cgo, !darwin) are linted
       # only here.
       - uses: golangci/golangci-lint-action@v9

@@ -120,8 +120,9 @@ The hub's own API is `/hub/...`:
 
 | Route | Does |
 |---|---|
-| `GET /hub/ws` | WebSocket: version, platform, the kinds of environment this machine can add, the state directory, environments with each backend's state, update state, settings, on every change |
+| `GET /hub/ws` | WebSocket: version, platform, the kinds of environment this machine can add, the state directory, environments with each backend's state, update state, settings, whether the page is in the app's window (`desktop`), on every change |
 | `GET /hub/info` | the version: a second start asks it whether a hub runs here |
+| `POST /hub/desktop/notify`, `/open`, `/paths`, `/badge`, `/window` | what the app's window does for its page (see The window); 404 in the browser |
 | `GET /hub/targets/:kind` | what can be added: hosts from `~/.ssh/config`, running containers, WSL distros |
 | `POST /hub/environments`, `PUT /hub/environments/:id`, `DELETE /hub/environments/:id` | add, rename (not local), remove |
 | `PUT /hub/environments/order` | reorder (local included): `{"ids": […]}` |
@@ -260,7 +261,8 @@ claude [--resume <agentSessionId>] --settings ~/.claude-mux/backend-hooks.json -
 
 in a pty (creack/pty; ConPTY through go-pty on Windows), 120×40 until the
 page says its size. `--resume` is added only when claude has a transcript
-for that session (`~/.claude/projects/*/<id>.jsonl`). A tab where nothing
+for that session (`~/.claude/projects/*/<id>.jsonl`, or under
+`$CLAUDE_CONFIG_DIR` when that is set). A tab where nothing
 was said yet starts fresh. The child's environment gets `CLAUDE_MUX_ID`,
 `CLAUDE_MUX_HOOK`, `CLAUDE_MUX_HOOKS`, `CLAUDE_MUX_BIN`, `CLAUDE_MUX_PLUGIN`
 (see Tabs from inside a tab), `TERM=xterm-256color`, `COLORTERM=truecolor`
@@ -438,7 +440,20 @@ sequenceDiagram
   again by itself while another tab is shown (a dev server reloaded it)
   gets the green halo.
 - Open in default browser opens the real address for this machine, and
-  the proxy's for another environment, which works while claude-mux runs.
+  for another environment an entry address on the proxy (below), which
+  works while claude-mux runs.
+- Every request to a proxy needs its key: a cookie named after its port
+  (`cmux-key-<port>`), HttpOnly and `SameSite=Strict`, with a secret of
+  the proxy's own. The page gets the tab's address from the hub
+  (`POST /hub/browse`, with the hub's key) as an entry address,
+  `/__claude-mux/enter?key=…&to=…`, with a one-time key that holds for 2
+  minutes; the proxy trades it for the cookie and redirects to the page.
+  The proxy sends a site only its own cookies, so no site gets the key.
+  A container or another program reaching the port gets 403, and so
+  can't reach the environment's localhost through it.
+- A page in a frame may follow a link or a redirect to any address
+  (`frame-src http: https:`); the agent and the address line only follow
+  the proxy's own origin.
 
 ## Stopping, restarting, resuming
 
@@ -516,7 +531,7 @@ JetBrains Mono are in `vendor/`, so the page needs no internet.
   terminal does for a dropped file, and claude attaches it from the path.
   A page never learns where a file is, so:
   - a local tab in the Mac app gets the file where it is: the page asks
-    the hub (`cmuxPaths`), which reads the paths from the drag pasteboard,
+    the hub (`/hub/desktop/paths`), which reads the paths from the drag pasteboard,
     or for a file copied in Finder from the clipboard.
   - anything else (a tab on another machine, a screenshot that is only on
     the clipboard, a browser, Windows, Linux) is sent to the tab's backend
@@ -543,7 +558,16 @@ JetBrains Mono are in `vendor/`, so the page needs no internet.
 - When `/hub/ws` reports a different hub version (after an update),
   the page reloads.
 - The page has a Content Security Policy (`index.html`): its own scripts
-  only, frames only from loopback.
+  only, connections only to the hub; frames may be any http or https
+  address, since a browser tab's frame follows links (a frame is another
+  origin, which reaches nothing of the page's).
+- **The hub's key.** Every request but the page's own files needs the
+  key of this start of the hub: the `X-Claude-Mux-Key` header, or
+  `?key=` on a WebSocket. The window or the browser opens the page as
+  `/#key=…`; the page keeps the key in `sessionStorage` (reloads keep it),
+  takes it out of the address bar, and puts it in a new browser window's
+  address. A page without it, or with one from an earlier start, says to
+  open claude-mux again.
 - The app's window is a bare web view, which answers `confirm()` and
   `alert()` without showing anything. The page uses its own dialogs
   everywhere.
@@ -552,9 +576,14 @@ JetBrains Mono are in `vendor/`, so the page needs no internet.
 
 `cmd/hub/window.go` shows the page with
 [webview_go](https://github.com/webview/webview_go): WKWebView on a Mac,
-WebView2 on Windows, WebKitGTK on Linux.
+WebView2 on Windows, WebKitGTK on Linux. Nothing is bound into the web
+view: webview_go takes binding calls from any frame, a browser tab's page
+among them, and runs their answer as script in the window's page. The page
+asks for what only the window can do over the hub's API instead
+(`/hub/desktop/…`, with the key), and the hub runs it in the window's
+program (`hub.Desktop`).
 
-- **More windows**: New window (⌘N) asks the hub (`cmuxNewWindow`) for
+- **More windows**: New window (⌘N) asks the hub (`/hub/desktop/window`) for
   another web view on the same page, in the same app; they are made one
   at a time. Every window is a page of its own, with its own selected tab
   (`sessionStorage`); they all show the same backends live. They find each
@@ -568,15 +597,15 @@ WebView2 on Windows, WebKitGTK on Linux.
   notifying. Closing the last window quits the hub; Quit (⌘Q) stops them
   all. The backends shut down the same way either way.
 - **Notifications**: the app's web view has no Notification API, so the
-  page hands them to the hub (`cmuxNotify`), which posts them with
+  page hands them to the hub (`/hub/desktop/notify`), which posts them with
   [beeep](https://github.com/gen2brain/beeep): AppleScript on a Mac, a
   toast on Windows, D-Bus (libnotify) on Linux. In a browser the page
   uses the browser's own, after asking.
 - **Mac**: `menu_darwin.go` adds the menus a Mac app needs (without an Edit
   menu a web view takes no ⌘C or ⌘V), and `badge` sets the Dock count
-  through the `cmuxBadge` binding.
-- **Links** clicked in a terminal go to the hub through the `cmuxOpen`
-  binding, which opens http and https links with a host in the default
+  (`/hub/desktop/badge`).
+- **Links** clicked in a terminal go to the hub (`/hub/desktop/open`),
+  which opens http and https links with a host in the default
   browser, and nothing else: the web view opens no windows of its own. In
   a browser the page opens the same links itself. Tabs start claude with
   `FORCE_HYPERLINK=1`, so it marks its links as terminal hyperlinks (OSC
@@ -586,8 +615,11 @@ WebView2 on Windows, WebKitGTK on Linux.
   -ilc env`), so local tabs see the PATH a terminal would, and it defaults
   new tabs to the home directory.
 - **A second start** with the same state directory finds `hub.lock` held,
-  reads the running hub's address from it, and opens a window onto that
-  hub. With `-headless` it says it's already running and exits.
+  reads the running hub's address and key from it, and opens a window onto
+  that hub; with `-headless -open`, the page in the browser. With only
+  `-headless` it says it's already running and exits. The window's page
+  then asks the running hub for what the window does (notifications, the
+  Dock, New window), which a headless hub can't do.
 - **A hub that can't start** (its port taken by something that isn't this
   state directory's hub, a state file it refuses) says why and exits;
   started from Finder or Explorer, in a dialog (`alert.go`).
@@ -700,14 +732,16 @@ Versions 3 and 4 are v0.8:
   `startupMessage` `{enabled, message}`, as the global one is kept.
 - **hub.json 3:** environments are keyed by an `id` (local's is `local`),
   and their name is only a label; the page's `lastCwd` and `lastUrl` moved
-  from the names to the ids.
+  from the names to the ids. What a v0.7 page kept by name in the browser
+  (the last directories, folds, the selected tab) the page moves to the
+  ids itself, once per browser, when it first sees the environments.
 
 Everything is in `~/.claude-mux/` (`-state` moves it). On this machine:
 
 | File | Written by | Holds |
 |---|---|---|
 | `hub.json` | hub | `version`, `settings` (update check, `channel`, the global startup message, `page`), `environments` (`id`, `name`, `kind`, `target`) in sidebar order with `local` among them, `update` (last check, when each version was `installed`, the update What's new is `updated` from) |
-| `hub.lock` | hub | its pid and address, locked while it runs |
+| `hub.lock` | hub | its pid, address and key (only you can read it), locked while it runs |
 | `hub.log` | hub | its output and its backends', when started from Finder or Explorer |
 | `cache/<version>/` | hub | downloaded backend builds |
 | `update/` | hub | an update being downloaded |
@@ -740,17 +774,27 @@ LockFileEx), so they go with the process however it ends.
 Anything that reaches a backend can start processes as you, so:
 
 - the hub listens on loopback only and refuses another address
-- `localOnly` (`hub.go`) rejects these requests (tested in `hub_test.go`):
+- `localOnly` (`http.go`) rejects these requests (tested in `hub_test.go`):
   - a `Host` other than `127.0.0.1` or `localhost` (DNS rebinding)
   - an `Origin` other than the page's own
   - a write whose body isn't JSON (a cross-site form post)
+- `keyed` (`http.go`) rejects every request but the page's own files
+  without the hub's key, a random secret (130 bits) of each start (tested
+  in `http_test.go`). Loopback isn't enough: any program here can connect,
+  other users' and a Docker Desktop container's (`host.docker.internal`,
+  with `Host: 127.0.0.1`) among them. Only the windows the hub opens get
+  the key, in the page's address, and `hub.lock` (0600) keeps it for a
+  second start and scripts. The hub takes it out of the request before
+  forwarding to a backend and logs it nowhere.
 - the WebSockets (terminals and `/hub/ws`) keep gorilla's default origin
   check
 - the page has a Content Security Policy (see The page)
+- the window binds nothing into its web view (see The window)
 - a browser tab's page proxy listens on loopback and answers only its own
-  address as `Host`; it refuses writes and WebSockets from other origins,
-  and sends a site only its own cookies (see Browser tabs); it reaches
-  what the environment can reach, as `ssh -L` would
+  address as `Host`, and only with its key cookie; it refuses writes and
+  WebSockets from other origins, and sends a site only its own cookies
+  (see Browser tabs); it reaches what the environment can reach, as
+  `ssh -L` would
 - backends listen on no port for the API. The hook port is loopback, and
   needs a token that is new on every start, so another user of a shared
   host can't post statuses or use the tab commands. A process inside a
@@ -777,9 +821,14 @@ Apple silicon requires to run at all.
    into `~/.claude-mux/dev`
 2. stops the hub on :7777
 3. starts a headless one with `-backend-dir`
-4. waits until the tabs are back
+4. waits until the tabs are back, with the key from `hub.lock`
 
 It shares `~/.claude-mux` with the installed app, so quit the app first.
+`~/.claude-mux/claude-mux -headless -open` then opens its page in the
+browser, with the key. Scripts and QA tools reach a hub the same way: the
+key is the third field of `<state>/hub.lock`, sent as `X-Claude-Mux-Key`,
+`?key=` on a WebSocket, or `/#key=…` on the page's address in a headless
+browser.
 Run it from a regular terminal, not from a tab: the restart hangs that tab
 up too.
 

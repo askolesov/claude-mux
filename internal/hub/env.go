@@ -247,6 +247,13 @@ func (e *Env) run() error {
 	if err != nil {
 		return err
 	}
+	// Closed while it prepared (an ssh probe, a copy): don't start a backend
+	// that would resume the tabs of an environment that is going away.
+	select {
+	case <-e.quit:
+		return errors.New("closed")
+	default:
+	}
 	e.setStep("starting the backend")
 	e.mu.Lock()
 	e.platform = plat
@@ -276,6 +283,12 @@ func (e *Env) run() error {
 	e.mu.Lock()
 	e.session, e.cmd = session, cmd
 	e.mu.Unlock()
+	// A Close that looked before the session was set didn't close it.
+	select {
+	case <-e.quit:
+		_ = session.Close()
+	default:
+	}
 	go func() {
 		// Connected once the backend answers; over SSH that can take a while.
 		// Then a ping now and then, for the page to show the latency.
@@ -396,7 +409,7 @@ func (e *Env) readState(client *http.Client) error {
 func (e *Env) Close() {
 	close(e.quit)
 	e.mu.Lock()
-	session, cmd := e.session, e.cmd
+	session := e.session
 	e.mu.Unlock()
 	if session != nil {
 		_ = session.Close()
@@ -404,6 +417,11 @@ func (e *Env) Close() {
 	select {
 	case <-e.done:
 	case <-time.After(time.Minute):
+		// The backend may have started since Close looked (run closes its
+		// session then): kill the one running now.
+		e.mu.Lock()
+		cmd := e.cmd
+		e.mu.Unlock()
 		if cmd != nil {
 			_ = cmd.Process.Kill()
 		}

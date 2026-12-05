@@ -18,7 +18,7 @@ func TestLocalOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := h.Handler()
+	handler := withKey(h)
 	for _, c := range []struct {
 		name, method, host, origin, ctype string
 		want                              int
@@ -76,7 +76,7 @@ func TestPageFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := h.Handler()
+	handler := h.Handler(testKey, nil) // the page's own files need no key
 	for _, path := range []string{"/", "/app.js", "/style.css", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/inter.woff2"} {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7777"+path, nil))
@@ -94,13 +94,13 @@ func TestPagePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	h.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7777/", nil))
+	h.Handler(testKey, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7777/", nil))
 	page := rec.Body.String()
 	csp := regexp.MustCompile(`<meta http-equiv="Content-Security-Policy" content="([^"]*)">`).FindStringSubmatch(page)
 	if csp == nil {
 		t.Fatal("no Content-Security-Policy")
 	}
-	for _, want := range []string{"default-src 'self'", "script-src 'self';", "frame-src http://127.0.0.1:*"} {
+	for _, want := range []string{"default-src 'self'", "script-src 'self';", "frame-src http: https:;"} {
 		if !strings.Contains(csp[1], want) {
 			t.Errorf("the policy lacks %q: %s", want, csp[1])
 		}
@@ -182,7 +182,7 @@ func TestRoutesByID(t *testing.T) {
 	e := connectedEnv(t)
 	e.cfg.Kind = KindSSH
 	h.envs = append(h.envs, e)
-	srv := httptest.NewServer(h.Handler())
+	srv := httptest.NewServer(withKey(h))
 	defer srv.Close()
 	call := func(method, path, body string) int {
 		t.Helper()
@@ -224,7 +224,7 @@ func TestRespond(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := h.Handler()
+	handler := withKey(h)
 	for _, c := range []struct {
 		name, method, path, body string
 		want                     int
@@ -255,7 +255,7 @@ func TestStateStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(h.Handler())
+	srv := httptest.NewServer(withKey(h))
 	defer srv.Close()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/hub/ws"
 	ws, res, err := websocket.DefaultDialer.Dial(url, nil)

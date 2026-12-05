@@ -12,6 +12,21 @@ import (
 	"github.com/askolesov/claude-mux/internal/sysproc"
 )
 
+// Desktop is what the app's own window does for its page that a web page
+// can't: post a notification, open a link in the default browser, give the
+// paths of files dropped or copied (Paths, from "drag" or "clipboard"),
+// badge the Dock icon and open another window. The page asks for them over
+// the hub's API (/hub/desktop/…), with the hub's key like everything else;
+// the hub runs them in the program that shows the window (cmd/hub). A hub
+// in the browser (-headless) has none, and the page uses the browser's own.
+type Desktop struct {
+	Notify    func(title, body string)
+	Open      func(link string) error
+	Paths     func(from string) []string
+	Badge     func(label string)
+	NewWindow func()
+}
+
 // pickFolder shows the system's folder picker on this machine, opened at
 // start, and returns the folder chosen; "" when it was cancelled. Only the
 // local environment's New tab offers it.

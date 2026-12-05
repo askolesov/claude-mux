@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // StartupMessage is a first prompt a tab gets whenever its claude starts
@@ -19,14 +20,15 @@ type StartupMessage struct {
 	Message string `json:"message"`
 }
 
-// MaxStartupMessage caps a startup message: it travels in the backend's and
-// claude's command lines.
+// MaxStartupMessage caps a startup message, in characters: it travels in the
+// backend's and claude's command lines. The page's text boxes have the same
+// maxlength, which counts no fewer than this does.
 const MaxStartupMessage = 4000
 
 // Validate checks the message's length, the one rule for the global
 // message and a tab's own.
 func (m StartupMessage) Validate() error {
-	if len(m.Message) > MaxStartupMessage {
+	if utf8.RuneCountInString(m.Message) > MaxStartupMessage {
 		return fmt.Errorf("the startup message is over %d characters", MaxStartupMessage)
 	}
 	return nil

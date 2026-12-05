@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"os/exec"
 	"sync"
 
 	gopty "github.com/aymanbagabas/go-pty"
@@ -16,6 +17,12 @@ type ptyProc struct {
 }
 
 func startPty(name string, args, env []string, dir string, cols, rows uint16) (*ptyProc, error) {
+	// go-pty looks for a bare name ("powershell") in dir, not on PATH: find
+	// it here and hand it the full path.
+	name, err := exec.LookPath(name)
+	if err != nil {
+		return nil, err
+	}
 	con, err := gopty.New()
 	if err != nil {
 		return nil, err

@@ -211,7 +211,10 @@ back.
   its own tab; they all show the same tabs live. With more than one open,
   each shows which it is beside the name: 1/2, 2/2. The app quits with the last.
 - **No window**: `claude-mux -headless -open` serves the page in your
-  browser instead, until you stop it.
+  browser instead, until you stop it. The page's address carries a key
+  that is new on every start, and the page can't reach claude-mux
+  without it: a bookmark of `http://127.0.0.1:7777` won't do. Running
+  `claude-mux -headless -open` again opens the running one's page.
 
 Everything claude-mux keeps is in `~/.claude-mux/`, in each environment:
 `hub.json` on your machine, `backend.json` (the tabs) wherever tabs run.

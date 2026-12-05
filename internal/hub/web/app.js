@@ -16,6 +16,7 @@ let update = null;               // what the hub knows about updates
 let hubSettings = null;          // {checkUpdates, everyDays, channel, startupMessage, page}
 let hubVersion = "", hubPlatform = "", hubStateDir = "";
 let hubKinds = [];               // the kinds of environment this machine can add
+let hubDesktop = false;          // the page is in claude-mux's own window: the hub notifies, opens links and windows, badges the Dock (/hub/desktop)
 let tabs = [];                   // every environment's tabs in sidebar order: {...session, env, key}
 let selected = null;             // the selected tab's key
 // The selection is per window: this window's own, or else the last one made
@@ -115,6 +116,7 @@ function upgradePage(saved) {
 let page = upgradePage((() => { try { return JSON.parse(store.get("mux.page") || "{}"); } catch { return {}; } })());
 let saving = null; // the settings changed here that the hub hasn't confirmed yet
 let saveTimer = 0;
+let hubSaved = null; // the settings as the hub last sent them
 
 function setPage(patch) {
   page = { ...page, ...patch };
@@ -127,7 +129,9 @@ function setPage(patch) {
 // last change: only those, so what another window or the hub itself changed
 // meanwhile stays (PUT /hub/settings changes the fields it names). The
 // page's own settings go whole. Until the hub has answered, its state
-// doesn't overwrite them here.
+// doesn't overwrite them here. One the hub refuses is dropped, and the
+// window shows the hub's settings again: kept, it would go out with every
+// later change and fail that too.
 function saveSettings(patch) {
   hubSettings = { ...(hubSettings || {}), ...patch, page };
   saving = { ...saving, ...patch };
@@ -135,9 +139,31 @@ function saveSettings(patch) {
   saveTimer = setTimeout(async () => {
     const sent = saving;
     if (!hubSettings.everyDays) { saving = null; return; } // the hub's settings haven't come yet
-    await request("PUT", "/hub/settings", { ...sent, page }).catch((err) => say(err.message));
+    const ok = await request("PUT", "/hub/settings", { ...sent, page }).then(() => true, (err) => {
+      say(err.message); // not awaited: the window keeps following the hub while it shows
+      return false;
+    });
     if (saving === sent) saving = null; // else a change made meanwhile goes next
+    else if (!ok) {
+      for (const k of Object.keys(sent)) if (saving[k] === sent[k]) delete saving[k];
+      if (!Object.keys(saving).length) saving = null;
+    }
+    if (!ok && !saving) {
+      applyHubSettings();
+      if ($("setDlg").open) renderSettings();
+    }
   }, 300);
+}
+
+// applyHubSettings shows the settings as the hub last sent them, the page's
+// own upgraded to this version (and saved back, if that changed them).
+function applyHubSettings() {
+  hubSettings = hubSaved;
+  const saved = hubSaved?.page || {};
+  page = upgradePage(saved);
+  store.set("mux.page", JSON.stringify(page));
+  if (!hubSaved?.page || saved.version !== page.version) saveSettings({});
+  applyPage();
 }
 
 function applyPage() {
@@ -201,17 +227,40 @@ if (winChan) {
 }
 
 // ---------- api ----------
+// The hub's key: every request to the hub but the page's own files needs it
+// (keyed in http.go). The window, or the browser, opens the page with it in
+// the address (#key=…); the page takes it out of the address bar and keeps
+// it for this window, reloads included.
+const hubKey = (() => {
+  const m = /^#key=([A-Za-z0-9]+)$/.exec(location.hash);
+  if (m) {
+    try { sessionStorage.setItem("mux.key", m[1]); } catch { /* storage blocked: this load only */ }
+    history.replaceState(null, "", location.pathname + location.search);
+    return m[1];
+  }
+  try { return sessionStorage.getItem("mux.key") || ""; } catch { return ""; }
+})();
+// hubWS is a WebSocket to the hub, with the key in its query: a WebSocket
+// can't have headers of its own.
+const hubWS = (path) => new WebSocket(`ws://${location.host}${path}?key=${encodeURIComponent(hubKey)}`);
+// noKey says the page can't reach the hub: opened without its key (a
+// bookmark), or with one from an earlier start of claude-mux.
+let noKeyShown = false;
+function noKey() {
+  if (noKeyShown) return;
+  noKeyShown = true;
+  say("This page has no key to claude-mux, or one from an earlier start. Open claude-mux again (its app, or claude-mux -headless -open): it opens the page with its key.");
+}
 async function request(method, url, body) {
-  const res = await fetch(url, {
-    method,
-    headers: body ? { "Content-Type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const headers = { "X-Claude-Mux-Key": hubKey };
+  if (body) headers["Content-Type"] = "application/json";
+  const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
   let data = null;
   try { data = res.status === 204 ? null : await res.json(); } catch { /* not JSON: the status says it */ }
   if (!res.ok) {
     const err = new Error(data?.error || res.statusText);
     err.data = data;
+    err.status = res.status;
     throw err;
   }
   return data;
@@ -222,7 +271,9 @@ const api = (env, method, path, body) => request(method, `/env/${encodeURICompon
 // streamLines POSTs to url and hands each JSON line of the answer to onMsg
 // as it comes.
 async function streamLines(url, onMsg, body) {
-  const res = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { method: "POST" });
+  const headers = { "X-Claude-Mux-Key": hubKey };
+  if (body) headers["Content-Type"] = "application/json";
+  const res = await fetch(url, { method: "POST", headers, body: body ? JSON.stringify(body) : undefined });
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || res.statusText);
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = "";
@@ -423,7 +474,7 @@ function render() {
   document.title = waitingCount ? `(${waitingCount}) ${name}` : name;
   favicon(needs ? "#F5B14C" : waitingCount ? "#4FD18B" : null);
   const badge = waitingCount ? String(waitingCount) : "";
-  if (window.cmuxBadge && badge !== lastBadge) { lastBadge = badge; window.cmuxBadge(badge); }
+  if (hubDesktop && badge !== lastBadge) { lastBadge = badge; request("POST", "/hub/desktop/badge", { label: badge }).catch(() => {}); }
   renderList();
   renderHead();
   renderUpdate();
@@ -694,13 +745,13 @@ function openLink(uri) {
   let u = null;
   try { u = new URL(uri); } catch { /* not a link at all */ }
   if (!u || (u.protocol !== "http:" && u.protocol !== "https:") || !u.host) { say(`Not a web link: ${uri}`); return; }
-  if (window.cmuxOpen) window.cmuxOpen(uri).catch((err) => say(err.message));
+  if (hubDesktop) request("POST", "/hub/desktop/open", { url: uri }).catch((err) => say(err.message));
   else window.open(uri, "_blank", "noopener");
 }
 
 // attachFiles types the paths of files dropped or pasted (from "drag" or
 // "clipboard") into a tab's terminal. A local tab in claude-mux's own window
-// gets the files where they are, from the hub (cmuxPaths); otherwise, and
+// gets the files where they are, from the hub (/hub/desktop/paths); otherwise, and
 // for an image that is only on the clipboard, they are copied to the tab's
 // environment first.
 async function attachFiles(key, files, from) {
@@ -709,7 +760,7 @@ async function attachFiles(key, files, from) {
   const windows = env(t.env)?.platform?.startsWith("windows");
   const quote = (p) => (windows ? `"${p}"` : p.replace(/[^\w/.,:@%+=~-]/g, "\\$&"));
   try {
-    let paths = env(t.env)?.kind === "local" && window.cmuxPaths ? await window.cmuxPaths(from) : [];
+    let paths = env(t.env)?.kind === "local" && hubDesktop ? (await request("POST", "/hub/desktop/paths", { from })).paths : [];
     // The hub's list must be these very files, else copy.
     const names = files.map((f) => f.name).sort().join("\n");
     if (paths.map(base).sort().join("\n") !== names) paths = [];
@@ -756,7 +807,7 @@ function send(t, msg) {
 
 function connect(t) {
   const { env: envId, id } = tab(t.key);
-  const ws = new WebSocket(`ws://${location.host}/env/${encodeURIComponent(envId)}/api/sessions/${encodeURIComponent(id)}/term`);
+  const ws = hubWS(`/env/${encodeURIComponent(envId)}/api/sessions/${encodeURIComponent(id)}/term`);
   ws.binaryType = "arraybuffer";
   t.ws = ws;
   ws.onopen = () => {
@@ -865,13 +916,17 @@ async function goTo(t, raw) {
   }
 }
 // openExternal opens a browser tab's page in the default browser: its real
-// address for this machine, else the proxy's, which reaches the
-// environment while claude-mux runs.
-function openExternal(t) {
-  const v = views.get(t.key);
+// address for this machine, else an entry address on the proxy, which lets
+// that browser in too and reaches the environment while claude-mux runs.
+async function openExternal(t) {
   const href = pageAddress(t);
-  const out = env(t.env)?.kind === "local" || !v?.local ? href : href.replace(v.real, v.local);
-  openLink(out);
+  if (env(t.env)?.kind === "local") { openLink(href); return; }
+  try {
+    const { url } = await request("POST", "/hub/browse", { env: t.env, url: href });
+    openLink(url);
+  } catch (err) {
+    say(err.message);
+  }
 }
 // The keys a browser tab's page may press for the window: the ones the page
 // script hands on (page-agent.js), less ⌘W. The script runs inside the page,
@@ -971,7 +1026,7 @@ function step(dir) {
 // ---------- notifications ----------
 function notify(title, body, onClick) {
   // In claude-mux's own window the hub posts the notification.
-  if (window.cmuxNotify) { window.cmuxNotify(title, body); return; }
+  if (hubDesktop) { request("POST", "/hub/desktop/notify", { title, body }).catch(() => {}); return; }
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
   const n = new Notification(title, { body });
   n.onclick = () => { window.focus(); onClick?.(); n.close(); };
@@ -1020,6 +1075,46 @@ function refresh() {
   if ($("palette").classList.contains("open")) renderPalette();
 }
 
+// keysToIds moves what this browser keeps by environment from the names
+// v0.7 keyed them by to the ids, once the environments are known, and once
+// per browser: the folds ("env:<name>", "g:<name>/<group>"), the selected
+// tab ("<name>/<tab>"), and the last directories the page's step 2 → 3
+// brought in from this browser's storage after the hub had moved its own.
+// Local's id is its name; a name that is another's id, or that two
+// environments share, stays as it is.
+function keysToIds() {
+  if (store.get("mux.keysById") || !envs.length) return;
+  const named = (n) => envs.filter((e) => e.name === n).length === 1 && !envs.some((e) => e.id === n);
+  const ids = new Map(envs.filter((e) => e.id !== e.name && named(e.name)).map((e) => [e.name, e.id]));
+  const move = (k) => {
+    for (const [name, id] of ids) if (k.startsWith(name + "/")) return id + k.slice(name.length);
+    return k;
+  };
+  for (const k of [...collapsed]) {
+    const to = k.startsWith("env:") ? "env:" + (ids.get(k.slice(4)) ?? k.slice(4)) : k.startsWith("g:") ? "g:" + move(k.slice(2)) : k;
+    if (to !== k) { collapsed.delete(k); collapsed.add(to); }
+  }
+  store.set("mux.collapsed", JSON.stringify([...collapsed]));
+  if (pendingSelect) pendingSelect = move(pendingSelect);
+  const kept = store.get("mux.selected");
+  if (kept) store.set("mux.selected", move(kept));
+  try {
+    const own = sessionStorage.getItem("mux.selected");
+    if (own) sessionStorage.setItem("mux.selected", move(own));
+  } catch { /* storage blocked */ }
+  const patch = {};
+  for (const f of ["lastCwd", "lastUrl"]) {
+    const was = page[f] || {};
+    if (!Object.keys(was).some((k) => ids.has(k))) continue;
+    // What is kept by id already wins over a name's.
+    const now = Object.fromEntries(Object.entries(was).filter(([k]) => !ids.has(k)));
+    for (const [k, v] of Object.entries(was)) if (ids.has(k)) now[ids.get(k)] ??= v;
+    patch[f] = now;
+  }
+  if (Object.keys(patch).length) setPage(patch);
+  store.set("mux.keysById", "1");
+}
+
 // streamHub follows the hub's state over one WebSocket: the environments,
 // each with its backend's own state, the update state and the settings. One
 // per window, whatever the environments: a browser holds at most six plain
@@ -1027,9 +1122,13 @@ function refresh() {
 // WebSocket doesn't reconnect by itself, so this does, with a growing pause.
 let hubRetry = 0;
 function streamHub() {
-  const ws = new WebSocket(`ws://${location.host}/hub/ws`);
-  ws.onopen = () => { hubRetry = 0; };
+  if (!hubKey) { noKey(); return; }
+  const ws = hubWS("/hub/ws");
+  let opened = false;
+  ws.onopen = () => { opened = true; hubRetry = 0; };
   ws.onclose = () => {
+    // A WebSocket doesn't tell why it was refused: ask whether the key still holds.
+    if (!opened) request("GET", "/hub/info").catch((err) => { if (err.status === 403) noKey(); });
     hubRetry = Math.min(hubRetry + 1, 6);
     setTimeout(streamHub, 500 * hubRetry);
   };
@@ -1040,18 +1139,14 @@ function streamHub() {
     hubVersion = hub.version;
     hubPlatform = hub.platform;
     hubKinds = hub.kinds || [];
+    hubDesktop = !!hub.desktop;
     hubStateDir = hub.stateDir || "";
     envs = hub.envs || [];
     update = hub.update;
     setTimeout(maybeWhatsNew, 0);
-    if (!saving) {
-      hubSettings = hub.settings;
-      const saved = hub.settings?.page || {};
-      page = upgradePage(saved);
-      store.set("mux.page", JSON.stringify(page));
-      if (!hub.settings?.page || saved.version !== page.version) saveSettings({});
-      applyPage();
-    }
+    hubSaved = hub.settings;
+    if (!saving) applyHubSettings();
+    keysToIds();
     refresh();
     if ($("setDlg").open && !$("setDlg").contains(document.activeElement?.matches("input, select, textarea") ? document.activeElement : null)) renderSettings();
   };
@@ -1606,7 +1701,7 @@ function renderSettings() {
   }
   const s = hubSettings || {};
   const startup = s.startupMessage || { enabled: false, message: "" };
-  const notifyAsk = !window.cmuxNotify && typeof Notification !== "undefined" && Notification.permission === "default";
+  const notifyAsk = !hubDesktop && typeof Notification !== "undefined" && Notification.permission === "default";
   $("sBody").innerHTML = `
     <div class="ssec">Appearance</div>
     ${sRow("Theme", segOf("theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]]))}
@@ -1617,7 +1712,7 @@ function renderSettings() {
     <div class="ssec">Tabs</div>
     ${closeRow()}
     ${swRow("Startup message for every Claude tab", startup.enabled, `id="sStartup"`)}
-    <textarea id="sStartupText" class="stext" rows="2" aria-label="Startup message for every Claude tab"
+    <textarea id="sStartupText" class="stext" rows="2" maxlength="4000" aria-label="Startup message for every Claude tab"
       placeholder="Sent first, before a tab's own, whenever claude starts again in any tab" ${startup.enabled ? "" : "hidden"}>${esc(startup.message || "")}</textarea>
     <div class="ssec">Notifications</div>
     ${pageSw("notifyNeeds", "When a tab needs me")}
@@ -2281,8 +2376,8 @@ async function act(what, target) {
 // newWindow opens another window on this hub, for another tab on another
 // screen: a window of the app's own, or a browser window.
 function newWindow() {
-  if (window.cmuxNewWindow) window.cmuxNewWindow();
-  else window.open(location.href, "_blank");
+  if (hubDesktop) request("POST", "/hub/desktop/window").catch((err) => say(err.message));
+  else window.open(`${location.origin}/#key=${hubKey}`, "_blank");
 }
 
 // sure and say stand in for confirm and alert, which the app's own window

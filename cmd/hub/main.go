@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"flag"
 	"fmt"
 	"log"
@@ -61,14 +62,24 @@ func main() {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	// The hub's key, a secret of this start: every request but the page's
+	// own files needs it, and only the page's address carries it (pageURL).
+	// The lock file, which only this user can read, keeps it for a second
+	// start and for scripts.
+	key := rand.Text()
 	url := "http://" + *addr
 	// One hub per state directory: a second would run every environment's
 	// backends again, which their locks refuse, and race on hub.json.
-	lock, err := lockfile.Acquire(filepath.Join(stateDir, "hub.lock"), fmt.Sprintf("%d %s", os.Getpid(), *addr))
+	lock, err := lockfile.Acquire(filepath.Join(stateDir, "hub.lock"), fmt.Sprintf("%d %s %s", os.Getpid(), *addr, key))
 	if holder, held := lockfile.IsHeld(err); held {
-		pid, other, _ := strings.Cut(holder, " ")
-		if !*headless && other != "" && answers("http://"+other) {
-			window(ctx, "http://"+other) // the running hub's page
+		pid, other, otherKey := parseHolder(holder)
+		if other != "" && (!*headless || *open) && answers("http://"+other, otherKey) {
+			// The running hub's page, in a window or the browser.
+			if *headless {
+				_ = sysproc.Open(pageURL("http://"+other, otherKey))
+			} else {
+				window(ctx, pageURL("http://"+other, otherKey))
+			}
 			return
 		}
 		fail(fmt.Errorf("claude-mux is already running for %s (pid %s, http://%s)", stateDir, pid, other))
@@ -87,19 +98,23 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	stop, err := h.Start(*addr)
+	var desk *hub.Desktop
+	if !*headless {
+		desk = desktop()
+	}
+	stop, err := h.Start(*addr, key, desk)
 	if err != nil {
 		// The port is taken, and not by this state directory's hub (the
 		// lock above): whatever answers there isn't known to be claude-mux,
-		// and its page would get the window's bindings.
+		// and the window would show it the key.
 		fail(fmt.Errorf("can't serve on %s, which another program (or a claude-mux with another -state) may hold: %w; give another -addr", *addr, err))
 	}
 	go func() { <-h.Restart(); cancel() }() // an update is installed
 	switch {
 	case !*headless:
-		window(ctx, url) // until the last window closes
+		window(ctx, pageURL(url, key)) // until the last window closes
 	case *open:
-		_ = sysproc.Open(url)
+		_ = sysproc.Open(pageURL(url, key))
 		fallthrough
 	default:
 		<-ctx.Done()
@@ -126,10 +141,32 @@ func fail(err error) {
 	os.Exit(1)
 }
 
-// answers says whether a hub is serving url.
-func answers(url string) bool {
+// parseHolder reads what a running hub wrote in its lock file: its pid,
+// its address and its key ("" from a hub older than the key).
+func parseHolder(holder string) (pid, addr, key string) {
+	f := append(strings.Fields(holder), "", "", "")
+	return f[0], f[1], f[2]
+}
+
+// pageURL is the address of a hub's page that carries its key: in the
+// fragment, which no request sends, and which the page takes out of the
+// address bar.
+func pageURL(url, key string) string {
+	if key == "" {
+		return url
+	}
+	return url + "/#key=" + key
+}
+
+// answers says whether a hub is serving url, and takes key.
+func answers(url, key string) bool {
 	client := &http.Client{Timeout: 2 * time.Second}
-	res, err := client.Get(url + "/hub/info")
+	req, err := http.NewRequest(http.MethodGet, url+"/hub/info", nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set(hub.KeyHeader, key)
+	res, err := client.Do(req)
 	if err != nil {
 		return false
 	}
