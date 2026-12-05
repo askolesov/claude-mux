@@ -437,6 +437,21 @@ func (e *Env) Close() {
 	}
 }
 
+// Kill kills the backend if one runs: for a quitting hub that has waited
+// long enough. A backend that doesn't stop when its stdin closes (on Linux,
+// a tab's job that kept the terminal keeps it waiting for that tab) would
+// otherwise outlive the hub, holding its lock, and the next start couldn't
+// reach the environment. Its state is safe: saves go to a temporary file,
+// renamed into place.
+func (e *Env) Kill() {
+	e.mu.Lock()
+	cmd := e.cmd
+	e.mu.Unlock()
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+}
+
 // pipe is the child's stdout to read and its stdin to write; closing it
 // closes stdin, which the backend reads as the hub going away.
 type pipe struct {
