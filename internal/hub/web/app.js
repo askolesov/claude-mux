@@ -28,7 +28,6 @@ const terms = new Map();         // tab key -> {key, term, fit, ws, el, closed, 
 const views = new Map();         // browser tab key -> its page (ensureView)
 const lastStatus = new Map();    // tab key -> status, for notifications
 
-const STATUS_TEXT = { starting: "Starting", working: "Working", ready: "Ready", idle: "Idle", "needs-you": "Needs you", exited: "Exited", stopped: "Stopped" };
 // What a tab runs, as New tab and the menus name it.
 const TAB_KINDS = ["claude", "terminal", "browser"];
 const TAB_KIND_TEXT = { claude: "Claude", terminal: "Terminal", browser: "Browser" };
@@ -289,9 +288,6 @@ const backendOf = (name) => env(name)?.backend;
 const sessionsOf = (name) => backendOf(name)?.sessions || [];
 const groupsIn = (name) => backendOf(name)?.groups || [];
 const groupOf = (name, id) => groupsIn(name).find((g) => g.id === id);
-// rank orders Jump: needs you, not seen, working or loading, then the rest, exited last.
-const rank = (t) => (t.status === "needs-you" ? 0 : seenNot(t) ? 1
-  : t.status === "working" || t.status === "starting" || (t.kind === "browser" && views.get(t.key)?.loading) ? 2 : dead(t) ? 4 : 3);
 const hasAgent = (name, kind) => !!backendOf(name)?.agents?.[kind]?.path;
 // canStart: the environment can start a tab of kind; a terminal needs no agent.
 const canStart = (name, kind = "claude") => env(name)?.state === "connected" && (kind !== "claude" || hasAgent(name, kind));
@@ -390,28 +386,32 @@ const SHAPES = {
   terminal: "M2.04 11.67 q-0.35 0 -0.61 -0.26 t-0.26 -0.61 v-7.58 q0 -0.35 0.26 -0.61 t0.61 -0.26 h9.92 q0.35 0 0.61 0.26 t0.26 0.61 v7.58 q0 0.35 -0.26 0.61 t-0.61 0.26 H2.04Zm0 -0.88 h9.92 v-6.36 H2.04 v6.36Zm3.22 -3.18 l-1.21 -1.21 q-0.13 -0.13 -0.12 -0.31 t0.14 -0.31 q0.13 -0.13 0.31 -0.13 t0.31 0.13 l1.52 1.52 q0.13 0.13 0.13 0.31 t-0.13 0.31 L4.68 9.44 q-0.13 0.13 -0.31 0.13 t-0.31 -0.13 q-0.13 -0.13 -0.13 -0.31 t0.13 -0.31 l1.2 -1.21Zm2.32 2.19 q-0.19 0 -0.31 -0.12 T7.15 9.36 q0 -0.19 0.12 -0.31 T7.58 8.93 h2.33 q0.19 0 0.31 0.12 T10.35 9.36 q0 0.19 -0.12 0.31 T9.92 9.8 H7.58Z",
   browser: "M4.72 12.37 Q3.66 11.91 2.87 11.13 t-1.25 -1.85 Q1.17 8.21 1.17 7 t0.46 -2.27 Q2.09 3.66 2.87 2.87 t1.85 -1.25 Q5.79 1.17 7 1.17 t2.27 0.46 Q10.34 2.09 11.13 2.87 t1.25 1.85 Q12.83 5.79 12.83 7 t-0.46 2.27 Q11.91 10.34 11.13 11.13 t-1.85 1.25 Q8.21 12.83 7 12.83 t-2.27 -0.46ZM6.37 11.94 v-1.2 q-0.51 0 -0.86 -0.38 t-0.35 -0.89 v-0.64 L2.17 5.85 q-0.07 0.29 -0.1 0.58 t-0.03 0.58 q0 1.9 1.23 3.31 T6.37 11.94Zm4.29 -1.57 q0.64 -0.7 0.97 -1.57 T11.96 7 q0 -1.55 -0.85 -2.81 T8.85 2.35 v0.26 q0 0.51 -0.35 0.89 t-0.86 0.38 h-1.27 v1.27 q0 0.25 -0.2 0.41 T5.73 5.72 h-1.21 v1.28 h3.76 q0.25 0 0.41 0.19 t0.16 0.44 v1.85 h0.63 q0.42 0 0.74 0.25 t0.44 0.64Z",
 };
-// glyphLook is a tab's glyph colour (a token) and halo. An exited or closed
-// tab keeps its shape, filled in a dim grey; a glyph is never an outline.
-function glyphLook(t) {
-  if (dead(t)) return { color: "exited-fill" };
-  if (t.status === "needs-you") return { color: "needs", halo: "halo" };
-  if (seenNot(t)) return { color: "ready", halo: "ready-halo" };
-  if (t.status === "working") return { color: "working" };
-  if (t.status === "starting") return { color: "working", dim: true };
-  if (t.kind === "browser") return views.get(t.key)?.loading ? { color: "working" } : { color: "muted" };
-  if (t.status === "idle" || !claudeLike(t)) return { color: "muted" };
-  return { color: "ready" };
+// look is how a tab's state shows, the same in the sidebar and in Jump: its
+// glyph's colour (a token), halo and dimming, the word for it, and its rank
+// in Jump (needs you, not seen, working or loading, the rest, exited last).
+// The word takes the glyph's colour, or ink where that differs. An exited or
+// closed tab keeps its shape, filled in a dim grey; a glyph is never an
+// outline.
+function look(t) {
+  if (t.status === "needs-you") return { rank: 0, word: "Needs you", color: "needs", halo: "halo" };
+  if (seenNot(t)) return { rank: 1, word: "Done, unseen", color: "ready", halo: "ready-halo" };
+  if (dead(t)) return { rank: 4, word: "Exited", color: "exited-fill", ink: "muted" };
+  if (t.status === "working") return { rank: 2, word: claudeLike(t) ? "Working" : "Running", color: "working" };
+  if (t.status === "starting") return { rank: 2, word: "Starting", color: "working", dim: true };
+  if (t.kind === "browser") return views.get(t.key)?.loading ? { rank: 2, word: "Loading", color: "working" } : { rank: 3, word: "Loaded", color: "muted" };
+  if (t.status === "idle" || !claudeLike(t)) return { rank: 3, word: "Idle", color: "muted" };
+  return { rank: 3, word: "Ready", color: "ready" };
 }
 // glyphKind is the shape a tab shows: a terminal running claude shows
 // Claude's.
 const glyphKind = (t) => (t.kind === "terminal" && t.runsClaude ? "claude" : t.kind);
 // glyph draws a kind's glyph, for a tab t, or plain (a menu's) without one.
 function glyph(kind, t = null) {
-  const look = t ? glyphLook(t) : { color: "text2" };
+  const l = t ? look(t) : { color: "text2" };
   const d = SHAPES[t ? glyphKind(t) : kind] || SHAPES.claude;
-  const c = `var(--${look.color})`;
-  const halo = look.halo ? `<path d="${d}" fill="var(--${look.halo})" stroke="var(--${look.halo})" stroke-width="7" stroke-linejoin="round"/>` : "";
-  return `<svg class="glyph${look.dim ? " dim" : ""}" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">${halo}` +
+  const c = `var(--${l.color})`;
+  const halo = l.halo ? `<path d="${d}" fill="var(--${l.halo})" stroke="var(--${l.halo})" stroke-width="7" stroke-linejoin="round"/>` : "";
+  return `<svg class="glyph${l.dim ? " dim" : ""}" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">${halo}` +
     `<path fill-rule="evenodd" d="${d}" fill="${c}"/></svg>`;
 }
 
@@ -509,7 +509,7 @@ function tabRow(t, depth, path) {
   const name = editing?.fid === fid ? renameBox(fid, t.name, "Tab name") : `<span class="name">${esc(t.name)}</span>${mark}`;
   const where = t.kind === "browser" ? pageAddress(t).replace(/^https?:\/\//, "") : home(t.cwd);
   return `<div class="${cls}" role="treeitem" aria-level="${depth + 1}" aria-selected="${selected === t.key}" tabindex="-1" data-fid="${esc(fid)}" data-kind="tab" data-key="${esc(t.key)}" data-env="${esc(t.env)}" data-node="${esc(t.id)}" data-parent="${esc(t.parent || "")}" data-depth="${depth}" data-path="${esc(path.join("/"))}"
-    style="padding-left:${pad(depth) + 4}px" title="${esc(statusWord(t)[0])}${t.kind === "browser" ? "" : ` for ${ago(t.statusSince)}`} · ${esc(where)}" draggable="true">${guides(depth)}
+    style="padding-left:${pad(depth) + 4}px" title="${esc(look(t).word)}${t.kind === "browser" ? "" : ` for ${ago(t.statusSince)}`} · ${esc(where)}" draggable="true">${guides(depth)}
     ${glyph(t.kind, t)}<span class="lines"><span class="line1">${name}</span>
     ${page.tabRows === "one" ? "" : `<span class="cwd">${esc(where)}</span>`}</span></div>`;
 }
@@ -1769,17 +1769,6 @@ function fuzzy(s, q) {
   for (const c of q.toLowerCase()) { i = s.indexOf(c, i); if (i < 0) return false; i++; }
   return true;
 }
-// statusWord is how Jump says a tab's state, in its glyph's colour.
-function statusWord(t) {
-  if (t.status === "needs-you") return ["Needs you", "var(--needs)"];
-  if (seenNot(t)) return ["Done, unseen", "var(--ready)"];
-  if (dead(t)) return ["Exited", "var(--muted)"];
-  if (t.kind === "browser") return views.get(t.key)?.loading ? ["Loading", "var(--working)"] : ["Loaded", "var(--muted)"];
-  if (t.status === "working") return [claudeLike(t) ? "Working" : "Running", "var(--working)"];
-  if (t.status === "idle" || !claudeLike(t)) return ["Idle", "var(--muted)"];
-  if (t.status === "ready") return ["Ready", "var(--ready)"];
-  return [STATUS_TEXT[t.status] || t.status, "var(--working)"];
-}
 const ACTIONS = [["new-claude", "New Claude", NEW_KEYS.claude], ["new-terminal", "New terminal", NEW_KEYS.terminal], ["new-browser", "New browser tab", NEW_KEYS.browser], ["new-group", "New group", GROUP_KEY], ["new-window", "New window", MOD + "N"], ["tab-settings", "Tab settings", MOD + "I"], ["settings", "Settings", MOD + ","]];
 function renderPalette() {
   if (!$("palette").classList.contains("open")) return;
@@ -1808,16 +1797,16 @@ function renderPalette() {
     if (only) q = q.slice(first.length).trim();
     const vis = visual();
     const found = actionsOnly ? [] : vis.filter((t) => (!only || t.kind === only) && fuzzy(`${t.name} ${crumbOf(t)} ${t.branch || ""}`, q))
-      .sort((a, b) => rank(a) - rank(b) || vis.indexOf(a) - vis.indexOf(b));
+      .sort((a, b) => look(a).rank - look(b).rank || vis.indexOf(a) - vis.indexOf(b));
     const actions = ACTIONS.filter(([k, l]) => fuzzy(l, q) && (k !== "tab-settings" || selected));
     pal.items = [...found.map((t) => ({ tab: t })), ...actions.map((a) => ({ action: a[0] }))];
     pal.on = Math.min(pal.on, Math.max(0, pal.items.length - 1));
     if (found.length) html += `<div class="sec">Tabs</div>`;
     for (const t of found) {
-      const [word, colour] = statusWord(t);
+      const l = look(t);
       const where = crumbOf(t) + (t.kind === "terminal" && t.runsClaude ? " · claude in a terminal" : "");
       html += item(`${glyph(t.kind, t)}<span class="name">${esc(t.name)}</span><span class="where">${esc(where)}</span>
-        <span class="st" style="color:${colour}">${word}</span><kbd></kbd>`);
+        <span class="st" style="color:var(--${l.ink || l.color})">${l.word}</span><kbd></kbd>`);
     }
     if (actions.length) html += `<div class="sec">Actions</div>`;
     for (const [a2, l, k] of actions) {
