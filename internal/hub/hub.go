@@ -66,7 +66,7 @@ func New(stateDir string, backends Backends, connectors Connectors, defaultCwd s
 func (h *Hub) newEnv(cfg EnvConfig) *Env {
 	prepare := func(step func(string)) ([]string, string, error) {
 		st := h.st.get()
-		args := []string{"-global", st.Settings.StartupMessage.Flag(), "-resume", st.ResumeDefault.Flag()}
+		args := []string{"-global", st.Settings.StartupMessage.Flag()}
 		if cfg.Kind != KindLocal {
 			return h.connectors.Prepare(cfg, h.backends, args, step)
 		}

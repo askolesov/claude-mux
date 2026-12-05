@@ -14,7 +14,7 @@ import (
 func catTab(t *testing.T, kind Kind, st Status) (*Manager, *Session) {
 	t.Helper()
 	m := newTestManager(t)
-	s := &Session{ID: "t", Kind: kind, Name: "old", Cwd: t.TempDir()}
+	s := &Session{SavedTab: SavedTab{ID: "t", Kind: kind, Name: "old", Cwd: t.TempDir()}}
 	m.sessions = []*Session{s}
 	if err := s.start("/bin/cat", nil, nil, func() {}); err != nil {
 		t.Fatal(err)
@@ -100,9 +100,9 @@ func TestRenameEnterComesAfterTheText(t *testing.T) {
 // when it starts.
 func TestRenameWhileStoppedGoesAsName(t *testing.T) {
 	m := newTestManager(t)
-	s := &Session{ID: "t", Kind: KindClaude, Name: "old", Cwd: t.TempDir()}
+	s := &Session{SavedTab: SavedTab{ID: "t", Kind: KindClaude, Name: "old", Cwd: t.TempDir()}}
 	m.sessions = []*Session{s}
-	m.agents[KindClaude] = Agent{Path: "/bin/cat"}
+	m.claude = Claude{Path: "/bin/cat"}
 	_ = m.Rename("t", "new name")
 	_, args, err := m.command(s)
 	if err != nil || !slices.Contains(args, "new name") {

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,11 +22,11 @@ import (
 
 var (
 	errNotFound = errors.New("no such tab or group")
-	errRunning  = errors.New("the tab's claude is still running")
+	errRunning  = errors.New("the tab is still running")
 )
 
-// Manager owns the tabs, one claude each, and the groups they sit in (see
-// tree.go). It keeps them in backend.json and wakes its event stream, which
+// Manager owns the tabs, each running claude, a shell or nothing (a
+// browser tab), and the groups they sit in (see tree.go). It keeps them in backend.json and wakes its event stream, which
 // the hub follows, when anything changed. A tab lives until it is closed.
 type Manager struct {
 	stateFile  string
@@ -41,13 +40,12 @@ type Manager struct {
 
 	mu       sync.Mutex
 	global   StartupMessage // before every tab's own message (startupPrompt)
-	agents   map[Kind]Agent
+	claude   Claude         // what CheckClaude last found
 	sessions []*Session
 	groups   []*Group
-	version  int // backend.json's
 }
 
-// State is backend.json, at version len(stateSteps(…)) (migrations.go).
+// State is backend.json, at version stateChain.Version() (migrations.go).
 type State struct {
 	Version  int        `json:"version"`
 	Sessions []*Session `json:"sessions"`
@@ -56,8 +54,7 @@ type State struct {
 
 // NewManager loads the tabs and starts every one of them, continuing each
 // tab's conversation, with global before each tab's own startup message.
-// old is the resume default from before v0.7, for upgrading backend.json.
-func NewManager(stateDir, hookURL, exe, defaultCwd string, global, old StartupMessage) (*Manager, error) {
+func NewManager(stateDir, hookURL, exe, defaultCwd string, global StartupMessage) (*Manager, error) {
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -72,10 +69,10 @@ func NewManager(stateDir, hookURL, exe, defaultCwd string, global, old StartupMe
 		return nil, err
 	}
 	m.exe, m.plugin = exe, writePlugin(stateDir)
-	if err := m.load(stateDir, stateSteps(old)); err != nil {
+	if err := m.load(); err != nil {
 		return nil, err
 	}
-	m.agents = findAgents()
+	m.claude = findClaude()
 	for _, s := range m.List() {
 		if err := m.Start(s.ID); err != nil {
 			fmt.Fprintf(os.Stderr, "start %s: %v\n", s.Name, err)
@@ -84,20 +81,11 @@ func NewManager(stateDir, hookURL, exe, defaultCwd string, global, old StartupMe
 	return m, nil
 }
 
-// load reads backend.json, upgrading it from an older version.
-func (m *Manager) load(stateDir string, steps []migrate.Step) error {
-	m.version = len(steps)
-	data, upgraded, err := migrate.Load(m.stateFile, steps)
-	if err == nil && data == nil {
-		// Before v0.4 the file was state.json, and the hooks hooks.json.
-		data, upgraded, err = migrate.Load(filepath.Join(stateDir, "state.json"), steps)
-		if data != nil {
-			defer func() {
-				_ = os.Rename(filepath.Join(stateDir, "state.json"), filepath.Join(stateDir, "state.json.bak"))
-				_ = os.Remove(filepath.Join(stateDir, "hooks.json"))
-			}()
-		}
-	}
+// load reads backend.json, upgrading it from an older version. One from
+// before v0.7.0 is refused (migrate.TooOldError): the backend doesn't start,
+// and the hub shows why.
+func (m *Manager) load() error {
+	data, upgraded, err := migrate.Load(m.stateFile, stateChain)
 	if err != nil || data == nil {
 		return err
 	}
@@ -125,7 +113,7 @@ func (m *Manager) save() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 	}
-	if err := migrate.Save(m.stateFile, State{Version: m.version, Sessions: m.sessions, Groups: m.groups}); err != nil {
+	if err := migrate.Save(m.stateFile, State{Version: stateChain.Version(), Sessions: m.sessions, Groups: m.groups}); err != nil {
 		fmt.Fprintln(os.Stderr, "saving backend.json:", err)
 	}
 }
@@ -171,10 +159,12 @@ func (m *Manager) Create(kind Kind, name, parent, after string, o Options) (*Ses
 	if err != nil {
 		return nil, err
 	}
-	if name = strings.TrimSpace(name); name == "" {
+	if strings.TrimSpace(name) == "" {
 		name = defaultName(kind, o)
+	} else if name, err = checkName(name); err != nil {
+		return nil, err
 	}
-	s := &Session{ID: newID(), Kind: kind, Name: name, Parent: parent, Cwd: o.Cwd, Args: o.Args, Resume: o.Resume, ResumeMessage: o.ResumeMessage, Shell: o.Shell, URL: o.URL}
+	s := &Session{SavedTab: SavedTab{ID: newID(), Kind: kind, Name: name, Parent: parent, Cwd: o.Cwd, Args: o.Args, StartupMessage: o.StartupMessage, Shell: o.Shell, URL: o.URL}}
 	m.mu.Lock()
 	err = m.validParent(parent, "")
 	if err == nil {
@@ -195,7 +185,7 @@ func (m *Manager) Create(kind Kind, name, parent, after string, o Options) (*Ses
 	return s, nil
 }
 
-// Start runs the tab's process: its agent, continuing the tab's
+// Start runs the tab's process: claude, continuing the tab's
 // conversation if it has one yet and sending its startup prompt (the global
 // message, then its own) as the first prompt then; or a terminal's shell.
 func (m *Manager) Start(id string) error {
@@ -250,23 +240,20 @@ func (m *Manager) Start(id string) error {
 }
 
 // command is what Start runs for a tab: the program and its arguments.
-// Starting again (claude-mux restarted, Restart, Resume) continues an
-// agent's conversation, and tells the agent so: what ran in the old process,
+// Starting again (claude-mux restarted, Restart, Resume) continues claude's
+// conversation, and tells claude so: what ran in the old process,
 // background tasks and watchers, is gone.
 func (m *Manager) command(s *Session) (string, []string, error) {
 	s.mu.Lock()
-	kind, name, sid, resume, own, tabArgs := s.Kind, s.Name, s.AgentSessionID, s.Resume, s.ResumeMessage, s.Args
+	kind, name, sid, own, tabArgs, command := s.Kind, s.Name, s.AgentSessionID, s.StartupMessage, s.Args, s.Shell
 	s.mu.Unlock()
 	if kind == KindTerminal {
-		s.mu.Lock()
-		command := s.Shell
-		s.mu.Unlock()
 		path, args := shellCommand(command)
 		return path, args, nil
 	}
-	agent := m.Agent(kind).Path
-	if agent == "" {
-		return "", nil, errNoAgent(kind)
+	claude := m.Claude().Path
+	if claude == "" {
+		return "", nil, errNoClaude
 	}
 	args := []string{"--settings", m.hooksFile, "--name", name}
 	if m.plugin != "" {
@@ -281,13 +268,13 @@ func (m *Manager) command(s *Session) (string, []string, error) {
 		s.mu.Lock()
 		s.AgentSessionID = ""
 		s.mu.Unlock()
-		return agent, args, nil
+		return claude, args, nil
 	}
 	args = append([]string{"--resume", sid}, args...)
-	if msg := startupPrompt(m.globalMessage(), resume, own); msg != "" {
+	if msg := startupPrompt(m.globalMessage(), own); msg != "" {
 		args = append(args, "--", msg) // after "--", a message starting with "-" stays a prompt
 	}
-	return agent, args, nil
+	return claude, args, nil
 }
 
 // hasConversation reports whether claude has a transcript for the session:
@@ -309,9 +296,9 @@ var sessionMarkers = map[string]bool{
 	"CLAUDE_CODE_ENTRYPOINT": true, "CLAUDE_CODE_EXECPATH": true,
 	"CLAUDE_CODE_SESSION_ID": true, "CLAUDE_CODE_CHILD_SESSION": true, "CLAUDE_CODE_SESSION_ATTENDED": true,
 	"CLAUDE_CODE_MESSAGING_SOCKET": true, "CLAUDE_CODE_MESSAGING_TOKEN": true,
-	// A backend started from a claude-mux tab carries that tab's address:
-	// only an agent tab gets an address, its own (Start).
-	"CLAUDE_MUX_ID": true, "CLAUDE_MUX_HOOK": true,
+	// A backend started from a claude-mux tab carries that tab's variables
+	// (tabEnv): each tab gets its own (Start), never another one's.
+	"CLAUDE_MUX_ID": true, "CLAUDE_MUX_HOOK": true, "CLAUDE_MUX_HOOKS": true, "CLAUDE_MUX_BIN": true, "CLAUDE_MUX_PLUGIN": true,
 }
 
 func childEnv() []string {
@@ -364,7 +351,7 @@ func (m *Manager) WatchNames(ctx context.Context) {
 }
 
 func (m *Manager) followNames(ctx context.Context) {
-	claude := m.Agent(KindClaude).Path
+	claude := m.Claude().Path
 	if claude == "" {
 		return
 	}
@@ -390,7 +377,7 @@ func (m *Manager) followName(pid int, name string) {
 		s.mu.Lock()
 		ours := s.proc != nil && (s.proc.Pid() == pid || s.runsClaude && s.fgPgid == pid) // a claude typed in a terminal, too
 		changed := ours && name != "" && name != s.Name
-		if s.pendingName != "" && (name == s.pendingName || !s.renamedAt.IsZero() && time.Since(s.renamedAt) > renameWait) {
+		if s.pendingName != "" && (ours && name == s.pendingName || !s.renamedAt.IsZero() && time.Since(s.renamedAt) > renameWait) {
 			s.pendingName, s.renamedAt = "", time.Time{}
 		}
 		if s.pendingName != "" {
@@ -423,7 +410,7 @@ func (m *Manager) Configure(id string, o Options) error {
 		return err
 	}
 	s.mu.Lock()
-	s.Cwd, s.Resume, s.ResumeMessage, s.Args, s.Shell, s.URL = o.Cwd, o.Resume, o.ResumeMessage, o.Args, o.Shell, o.URL
+	s.Cwd, s.StartupMessage, s.Args, s.Shell, s.URL = o.Cwd, o.StartupMessage, o.Args, o.Shell, o.URL
 	s.cwdAt = time.Now() // the old shell's folder doesn't undo this before the restart
 	s.mu.Unlock()
 	m.save()
@@ -432,7 +419,7 @@ func (m *Manager) Configure(id string, o Options) error {
 	return nil
 }
 
-// Restart ends a tab's claude and starts it again, continuing its
+// Restart ends a tab's process and starts it again, continuing its
 // conversation; one that isn't running just starts.
 func (m *Manager) Restart(id string) error {
 	s, err := m.Get(id)
@@ -494,7 +481,7 @@ func (m *Manager) MarkSeen(id string) error {
 	return nil
 }
 
-// Close ends the tab's claude and removes the tab, with the files dropped
+// Close ends the tab's process and removes the tab, with the files dropped
 // into it.
 func (m *Manager) Close(id string) error {
 	s, err := m.Get(id)
@@ -525,20 +512,6 @@ func (m *Manager) globalMessage() StartupMessage {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.global
-}
-
-// Agent is what the backend last found of an agent here.
-func (m *Manager) Agent(k Kind) Agent {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.agents[k]
-}
-
-// Agents is every agent the backend last found here.
-func (m *Manager) Agents() map[Kind]Agent {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return maps.Clone(m.agents)
 }
 
 // Shutdown hangs up every session and waits for them to exit: the next

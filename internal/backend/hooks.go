@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/askolesov/claude-mux/internal/fsutil"
 )
 
 // hookEvents are the Claude Code hook events that move a session's status.
@@ -28,7 +30,7 @@ func writeHookSettings(path, exe string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o600)
+	return fsutil.WriteBytes(path, 0o600, data)
 }
 
 // shellQuote wraps s in single quotes. A quote inside becomes '\” (close,
@@ -66,30 +68,20 @@ type HookPayload struct {
 // are ignored. The first SessionStart after a start names the session (a
 // resumed one may come back under a new id), and so does a later one that
 // isn't a fresh start: /clear, /resume or a fork inside the tab. A nested
-// agent starts fresh ("startup").
+// claude starts fresh ("startup").
+//
+// In a terminal the same holds for a claude typed there (inshell.go): its
+// events make the tab Claude's, and its SessionEnd gives the tab back to the
+// shell, after which the next claude typed there is the tab's.
 func (m *Manager) ApplyHook(id string, p HookPayload) error {
 	s, err := m.Get(id)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
-	kind := s.Kind
-	if kind == KindBrowser {
+	if s.Kind == KindBrowser {
 		s.mu.Unlock()
 		return nil
-	}
-	if kind == KindTerminal {
-		// A claude typed in the terminal, started with the tab's hooks (inshell.go).
-		if p.Event == "SessionEnd" {
-			s.runsClaude, s.hooked, s.started, s.AgentSessionID = false, false, false, ""
-			s.mu.Unlock()
-			if s.setStatus(StatusIdle) {
-				m.changes.Notify()
-			}
-			return nil
-		}
-		s.runsClaude, s.hooked = true, true
-		kind = KindClaude
 	}
 	changedID := false
 	if p.Event == "SessionStart" && (!s.started || p.Source != "startup") {
@@ -102,11 +94,22 @@ func (m *Manager) ApplyHook(id string, p HookPayload) error {
 		s.mu.Unlock()
 		return nil
 	}
+	if s.Kind == KindTerminal {
+		if p.Event == "SessionEnd" {
+			s.runsClaude, s.hooked, s.started, s.AgentSessionID = false, false, false, ""
+			s.mu.Unlock()
+			if s.setStatus(StatusIdle) {
+				m.changes.Notify()
+			}
+			return nil
+		}
+		s.runsClaude, s.hooked = true, true
+	}
 	s.mu.Unlock()
 	if changedID {
 		m.save()
 	}
-	st := hookStatus(kind, p)
+	st := hookStatus(p)
 	if st != "" && s.setStatus(st) {
 		m.changes.Notify()
 	}
@@ -116,9 +119,9 @@ func (m *Manager) ApplyHook(id string, p HookPayload) error {
 	return nil
 }
 
-// hookStatus is the status a hook event moves a tab of kind to, or "" for
+// hookStatus is the status a hook event moves a Claude tab to, or "" for
 // none.
-func hookStatus(kind Kind, p HookPayload) Status {
+func hookStatus(p HookPayload) Status {
 	switch p.Event {
 	case "SessionStart", "Stop":
 		return StatusReady
@@ -129,9 +132,7 @@ func hookStatus(kind Kind, p HookPayload) Status {
 			return StatusNeedsYou
 		}
 	case "SessionEnd":
-		if kind == KindClaude {
-			return StatusExited
-		}
+		return StatusExited
 	}
 	return ""
 }

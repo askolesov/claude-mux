@@ -10,17 +10,24 @@ import (
 // it back; after that, claude's name wins.
 const renameWait = 15 * time.Second
 
-// enterDelay is how long after a typed command its Enter follows.
-const enterDelay = 300 * time.Millisecond
+// checkName is a tab's or a group's name as typed: trimmed, and an error
+// for one that is empty or more than one line.
+func checkName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || strings.ContainsAny(name, "\r\n") {
+		return "", errors.New("a name is one line, not empty")
+	}
+	return name, nil
+}
 
 // Rename names a tab; the new name shows at once. A Claude tab's name is
 // claude's too: Rename types /rename into the session, after clearing the
 // input line (a half-typed prompt there is lost), once claude is ready for
 // a prompt, and WatchNames reads the name back.
 func (m *Manager) Rename(id, name string) error {
-	name = strings.TrimSpace(name)
-	if name == "" || strings.ContainsAny(name, "\r\n") {
-		return errors.New("a tab's name is one line, not empty")
+	name, err := checkName(name)
+	if err != nil {
+		return err
 	}
 	s, err := m.Get(id)
 	if err != nil {
@@ -49,9 +56,6 @@ func (m *Manager) sendRename(s *Session) {
 	}
 	s.mu.Unlock()
 	if due {
-		s.write([]byte("\x15/rename " + name))
-		// Text and Enter that arrive together are a paste to claude, which
-		// keeps the Enter as a newline: Enter goes on its own.
-		time.AfterFunc(enterDelay, func() { s.write([]byte("\r")) })
+		s.typeLine("\x15/rename " + name)
 	}
 }

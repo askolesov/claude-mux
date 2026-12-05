@@ -1,8 +1,8 @@
 // Package migrate reads and writes claude-mux's state files and keeps them
 // readable across versions. Each file carries a "version"; each change to
 // its shape is a numbered step that upgrades the JSON from one version to
-// the next. Steps are never removed, so a file from any release upgrades to
-// the current one, and a file from a newer release is refused rather than
+// the next. A file from v0.7.0 or later upgrades to the current version; an
+// older one, and one from a newer release, is refused rather than
 // overwritten.
 package migrate
 
@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 
 	"github.com/askolesov/claude-mux/internal/fsutil"
@@ -19,29 +18,59 @@ import (
 // A Step upgrades a document by one version, in place.
 type Step func(doc map[string]any) error
 
+// Chain is how one kind of file upgrades: First is the version v0.7.0 wrote,
+// the oldest still read, and Steps[i] upgrades version First+i to the next.
+// The steps before First were dropped, which is why the numbering starts
+// there. Never remove or change a step once released: add the next one.
+type Chain struct {
+	First int
+	Steps []Step
+}
+
+// Version is the version the chain upgrades to, the current one.
+func (c Chain) Version() int { return c.First + len(c.Steps) }
+
 // ErrNewer is the error for a file a newer claude-mux wrote.
 var ErrNewer = errors.New("written by a newer claude-mux; update this one")
 
-// Upgrade brings data up to version len(steps) and returns it, and whether
-// it changed. A document without a version is version 0.
-func Upgrade(data []byte, steps []Step) ([]byte, bool, error) {
+// TooOldError is the error for a file written before v0.7.0, whose steps
+// are gone. Path is "" for a document that isn't read from a file.
+type TooOldError struct {
+	Path    string
+	Version int
+}
+
+func (e *TooOldError) Error() string {
+	file := e.Path
+	if file == "" {
+		file = "the file"
+	}
+	return fmt.Sprintf("%s was written by a claude-mux older than v0.7.0 (version %d); start v0.7.x once first, which upgrades it, or delete %s",
+		file, e.Version, file)
+}
+
+// Upgrade brings data up to c.Version() and returns it, and whether it
+// changed. A document without a version is version 0.
+func Upgrade(data []byte, c Chain) ([]byte, bool, error) {
 	doc := map[string]any{}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, false, err
 	}
 	v := Version(doc)
 	switch {
-	case v > len(steps):
+	case v > c.Version():
 		return nil, false, fmt.Errorf("version %d: %w", v, ErrNewer)
-	case v == len(steps):
+	case v < c.First:
+		return nil, false, &TooOldError{Version: v}
+	case v == c.Version():
 		return data, false, nil
 	}
-	for ; v < len(steps); v++ {
-		if err := steps[v](doc); err != nil {
+	for ; v < c.Version(); v++ {
+		if err := c.Steps[v-c.First](doc); err != nil {
 			return nil, false, fmt.Errorf("upgrading from version %d: %w", v, err)
 		}
 	}
-	doc["version"] = len(steps)
+	doc["version"] = c.Version()
 	out, err := json.Marshal(doc)
 	return out, true, err
 }
@@ -58,9 +87,11 @@ func Version(doc map[string]any) int {
 //
 // A file a newer claude-mux wrote, after going back to an earlier version
 // (Settings › Updates), is read from the copy that newer one kept when it
-// upgraded the file, path.v<len(steps)>.bak: what was there before the
-// update. The newer file moves aside to path.newer.
-func Load(path string, steps []Step) ([]byte, bool, error) {
+// upgraded the file, path.v<c.Version()>.bak: what was there before the
+// update. That copy takes the file's place at once, so a start that quits
+// before its first save still finds it; the newer file is kept as
+// path.newer.
+func Load(path string, c Chain) ([]byte, bool, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
@@ -68,14 +99,26 @@ func Load(path string, steps []Step) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	out, changed, err := Upgrade(data, steps)
+	out, changed, err := Upgrade(data, c)
 	if errors.Is(err, ErrNewer) {
-		bak := fmt.Sprintf("%s.v%d.bak", path, len(steps))
-		if old, rerr := os.ReadFile(bak); rerr == nil {
-			if rerr = os.Rename(path, path+".newer"); rerr == nil {
-				return Upgrade(old, steps)
+		if old, rerr := os.ReadFile(fmt.Sprintf("%s.v%d.bak", path, c.Version())); rerr == nil {
+			out, changed, err = Upgrade(old, c)
+			if err == nil {
+				err = fsutil.WriteBytes(path+".newer", 0o600, data)
 			}
+			if err == nil {
+				err = fsutil.WriteBytes(path, 0o600, out)
+			}
+			if err != nil {
+				return nil, false, fmt.Errorf("%s: going back to the copy from before the update: %w", path, err)
+			}
+			return out, changed, nil
 		}
+	}
+	var old *TooOldError
+	if errors.As(err, &old) {
+		old.Path = path
+		return nil, false, old
 	}
 	if err != nil {
 		return nil, false, fmt.Errorf("%s: %w", path, err)
@@ -83,7 +126,7 @@ func Load(path string, steps []Step) ([]byte, bool, error) {
 	if changed {
 		var doc map[string]any
 		_ = json.Unmarshal(data, &doc)
-		if err := os.WriteFile(fmt.Sprintf("%s.v%d.bak", path, Version(doc)), data, 0o600); err != nil {
+		if err := fsutil.WriteBytes(fmt.Sprintf("%s.v%d.bak", path, Version(doc)), 0o600, data); err != nil {
 			return nil, false, err
 		}
 	}
@@ -97,10 +140,7 @@ func Save(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	return fsutil.WriteFile(path, 0o600, func(w io.Writer) error {
-		_, err := w.Write(data)
-		return err
-	})
+	return fsutil.WriteBytes(path, 0o600, data)
 }
 
 // List reads doc[key] as a list of objects; a missing key is an empty list.
