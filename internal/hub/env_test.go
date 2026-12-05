@@ -4,8 +4,12 @@ package hub
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,5 +108,50 @@ func TestKillStopsALingeringBackend(t *testing.T) {
 	case <-closed:
 	case <-time.After(10 * time.Second):
 		t.Fatal("Close still waiting after Kill")
+	}
+}
+
+// A backend's redirect never reaches the page, whose fetches would follow
+// it on the hub's origin with the hub's key (to /env/local/…, say), and
+// neither do cookies or addresses for the browser to go on to.
+func TestBackendRedirectAnswers502(t *testing.T) {
+	answer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Set-Cookie", "cmxdeadbeef~sid=evil; Path=/")
+		w.Header().Set("Set-Cookie2", "sid=evil")
+		w.Header().Set("Location", "/env/local/api/sessions")
+		w.Header().Set("Content-Location", "/env/local/api/sessions")
+		w.Header().Set("Refresh", "0;url=/env/local/api/sessions")
+		code, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/"))
+		w.WriteHeader(code)
+	})
+	hub := httptest.NewServer(envServedBy(t, answer))
+	defer hub.Close()
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for code, want := range map[int]int{301: 502, 302: 502, 303: 502, 307: 502, 308: 502, 200: 200} {
+		res, err := client.Post(hub.URL+"/"+strconv.Itoa(code), "application/json", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("%d: answered %d", code, res.StatusCode)
+		}
+		for _, h := range []string{"Set-Cookie", "Set-Cookie2", "Location", "Content-Location", "Refresh"} {
+			if v := res.Header.Get(h); v != "" {
+				t.Errorf("%d: %s: %s went through", code, h, v)
+			}
+		}
+	}
+	// A WebSocket's upgrade is answered the same way.
+	req, _ := http.NewRequest(http.MethodGet, hub.URL+"/307", nil)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusBadGateway || res.Header.Get("Location") != "" {
+		t.Errorf("upgrade: %d, Location %q", res.StatusCode, res.Header.Get("Location"))
 	}
 }
