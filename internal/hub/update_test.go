@@ -1,6 +1,9 @@
 package hub
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestNewer(t *testing.T) {
 	for _, c := range []struct {
@@ -22,5 +25,24 @@ func TestNewer(t *testing.T) {
 		if got := newer(c.a, c.b); got != c.want {
 			t.Errorf("newer(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
 		}
+	}
+}
+
+// The Stable channel doesn't install a release candidate, even one the
+// last check listed.
+func TestInstallKeepsToTheChannel(t *testing.T) {
+	dir := t.TempDir()
+	st, err := openStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := newUpdater(st, dir, "v0.9.2", func() {})
+	u.releases = someReleases
+	err = u.Install("v0.9.4-rc.2", func(string) {})
+	if err == nil || !strings.Contains(err.Error(), "stable channel") {
+		t.Errorf("installed an RC on Stable: %v", err)
+	}
+	if u.View().Updating {
+		t.Error("still updating after the refusal")
 	}
 }

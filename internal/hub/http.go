@@ -44,7 +44,6 @@ func (h *Hub) Handler() http.Handler {
 	hub.DELETE("/environments/:name", hh.removeEnv)
 	hub.PUT("/settings", hh.setSettings)
 	hub.POST("/update/check", hh.checkUpdate)
-	hub.POST("/update/apply", hh.applyUpdate)
 	hub.POST("/update/install", hh.install)
 	hub.POST("/update/seen", hh.seenWhatsNew)
 	hub.POST("/browse", hh.browse)
@@ -148,27 +147,22 @@ func (hh handler) renameEnv(c *gin.Context) {
 
 func (hh handler) removeEnv(c *gin.Context) { respond(c, nil, hh.hub.Remove(c.Param("name"))) }
 
+// setSettings changes the settings the body names (Hub.SetSettings).
 func (hh handler) setSettings(c *gin.Context) {
-	var s Settings
-	if bind(c, &s) {
-		respond(c, nil, hh.hub.SetSettings(s))
+	patch, err := c.GetRawData()
+	if err == nil {
+		err = hh.hub.SetSettings(patch)
 	}
+	respond(c, nil, err)
 }
 
 func (hh handler) checkUpdate(c *gin.Context) {
 	respond(c, nil, hh.hub.updates.Check(c.Request.Context()))
 }
 
-// applyUpdate installs the newest release, streaming its progress
-// ({"step": …}), and then restarts the hub into it. The update goes on if
-// the page goes away.
-func (hh handler) applyUpdate(c *gin.Context) {
-	out := stream.NewLines(c)
-	out.End(hh.hub.updates.Apply(func(step string) { out.Send(gin.H{"step": step}) }))
-}
-
 // install restarts the hub on a release of the channel: newer (an update)
-// or older (going back), streaming its progress like applyUpdate.
+// or older (going back), streaming its progress ({"step": …}). It goes on
+// if the page goes away.
 func (hh handler) install(c *gin.Context) {
 	var req struct {
 		Version string `json:"version" binding:"required"`

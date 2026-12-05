@@ -14,9 +14,12 @@ import (
 // v1.2.3-rc.N and published as GitHub pre-releases (release.yml), which
 // releases before channels never offer (they read releases/latest only).
 
+// Channel is a release channel.
+type Channel string
+
 const (
-	ChannelStable = "stable"
-	ChannelRC     = "rc"
+	ChannelStable Channel = "stable"
+	ChannelRC     Channel = "rc"
 )
 
 // relVersion is a release's version: v1.2.3, or v1.2.3-rc.N, a release
@@ -94,13 +97,13 @@ type ReleaseView struct {
 	RC        bool   `json:"rc,omitempty"`
 	Latest    bool   `json:"latest,omitempty"`    // the newest on the channel
 	Installed bool   `json:"installed,omitempty"` // the one running
-	Kept      bool   `json:"kept,omitempty"`      // kept here: going back to it needs no download
+	Older     bool   `json:"older,omitempty"`     // older than the one running: installing it goes back
 	URL       string `json:"url,omitempty"`       // its release notes
 }
 
 // channelReleases is a channel's list, newest first: the releases GitHub
 // listed that the channel takes, and the running version.
-func channelReleases(all []release, channel, current string, kept []Kept) []ReleaseView {
+func channelReleases(all []release, channel Channel, current string) []ReleaseView {
 	var out []ReleaseView
 	seen := map[string]bool{}
 	for _, r := range all {
@@ -131,7 +134,7 @@ func channelReleases(all []release, channel, current string, kept []Kept) []Rele
 			out[i].Latest, latest = true, true
 		}
 		out[i].Installed = out[i].Version == current
-		out[i].Kept = slices.ContainsFunc(kept, func(k Kept) bool { return k.Version == out[i].Version })
+		out[i].Older = newer(current, out[i].Version)
 	}
 	return out
 }

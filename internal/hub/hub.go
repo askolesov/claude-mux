@@ -3,8 +3,10 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -135,16 +137,29 @@ func (h *Hub) Restart() <-chan struct{} { return h.updates.restart }
 // Relaunch is the command that starts the installed update, or nil.
 func (h *Hub) Relaunch() []string { return h.updates.Relaunch() }
 
-// SetSettings saves the settings, the page's own among them.
-func (h *Hub) SetSettings(s Settings) error {
-	if err := s.validate(); err != nil {
-		return err
-	}
+// SetSettings changes the settings that patch, Settings as JSON, names,
+// and keeps the others: a window with an older copy doesn't undo what
+// another window, or the hub itself (going back turns off automatic
+// updates), changed since. A field inside startupMessage changes alone
+// too; page, the page's own settings, is replaced whole.
+func (h *Hub) SetSettings(patch []byte) error {
 	var changed bool
+	var err error
 	h.st.change(func(st *hubState) {
+		s := st.Settings
+		s.Page = bytes.Clone(s.Page) // decoding writes into it, and copies of the state share it
+		if err = json.Unmarshal(patch, &s); err == nil {
+			err = s.validate()
+		}
+		if err != nil {
+			return
+		}
 		changed = st.Settings.StartupMessage != s.StartupMessage
 		st.Settings = s
 	})
+	if err != nil {
+		return err
+	}
 	if changed {
 		for _, e := range h.list() {
 			go e.pushGlobal()

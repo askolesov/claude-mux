@@ -152,7 +152,7 @@ func TestStateStream(t *testing.T) {
 		t.Fatalf("first state %+v, %v", got, err)
 	}
 	// A change sends the state again.
-	if err := h.SetSettings(Settings{CheckUpdates: false, EveryDays: 2}); err != nil {
+	if err := h.SetSettings([]byte(`{"everyDays":2}`)); err != nil {
 		t.Fatal(err)
 	}
 	var next struct {
@@ -176,15 +176,55 @@ func TestStartupMessageLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	long := Settings{CheckUpdates: true, EveryDays: 1, StartupMessage: backend.StartupMessage{Enabled: true, Message: strings.Repeat("x", maxStartupMessage+1)}}
-	if err := h.SetSettings(long); err == nil {
+	long := `{"startupMessage":{"enabled":true,"message":"` + strings.Repeat("x", maxStartupMessage+1) + `"}}`
+	if err := h.SetSettings([]byte(long)); err == nil {
 		t.Error("took a startup message over the limit")
 	}
-	long.StartupMessage.Message = "you were restarted"
-	if err := h.SetSettings(long); err != nil {
+	if err := h.SetSettings([]byte(`{"startupMessage":{"enabled":true,"message":"you were restarted"}}`)); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.st.get().Settings.StartupMessage; got != long.StartupMessage {
+	want := backend.StartupMessage{Enabled: true, Message: "you were restarted"}
+	if got := h.st.get().Settings.StartupMessage; got != want {
 		t.Errorf("stored %+v", got)
+	}
+}
+
+// A window saves only what it changed: what another window or the hub
+// changed meanwhile stays.
+func TestSetSettingsMerges(t *testing.T) {
+	h, err := New(t.TempDir(), Backends{}, Connectors{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(patch string) {
+		t.Helper()
+		if err := h.SetSettings([]byte(patch)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(`{"channel":"rc","everyDays":7,"startupMessage":{"enabled":true,"message":"hi"},"page":{"theme":"dark","termSize":14}}`)
+	h.st.change(func(st *hubState) { st.Settings.CheckUpdates = false }) // going back
+	held := h.st.get().Settings.Page                                     // a copy of the state, as a window's view has
+	set(`{"page":{"theme":"light"}}`)
+	set(`{"startupMessage":{"enabled":false}}`)
+	got := h.st.get().Settings
+	want := Settings{CheckUpdates: false, EveryDays: 7, Channel: ChannelRC,
+		StartupMessage: backend.StartupMessage{Enabled: false, Message: "hi"}}
+	if got.CheckUpdates != want.CheckUpdates || got.EveryDays != want.EveryDays || got.Channel != want.Channel || got.StartupMessage != want.StartupMessage {
+		t.Errorf("settings %+v, want %+v", got, want)
+	}
+	if string(got.Page) != `{"theme":"light"}` {
+		t.Errorf("page %s: the page's settings are replaced whole", got.Page)
+	}
+	if string(held) != `{"theme":"dark","termSize":14}` {
+		t.Errorf("an earlier copy changed to %s", held)
+	}
+	for _, bad := range []string{`{"everyDays":0}`, `{"channel":"nightly"}`, `{"everyDays":"7"}`, ``} {
+		if err := h.SetSettings([]byte(bad)); err == nil {
+			t.Errorf("took %q", bad)
+		}
+	}
+	if h.st.get().Settings.EveryDays != 7 {
+		t.Error("a refused change was kept")
 	}
 }
