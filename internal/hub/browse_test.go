@@ -238,6 +238,24 @@ func TestWithAgentNoHead(t *testing.T) {
 	}
 }
 
+func TestWithAgentPlacement(t *testing.T) {
+	tag := `<script src="` + agentPath + `"></script>`
+	for in, want := range map[string]string{
+		"<html><head><title>x</title>":                       "<html><head>" + tag + "<title>x</title>",
+		"<HEAD lang=en>x":                                    "<HEAD lang=en>" + tag + "x",
+		"<!doctype html><html><p>x":                          "<!doctype html>" + tag + "<html><p>x",
+		"<!doctype html><script>`<header class=a>`</script>": "<!doctype html>" + tag + "<script>`<header class=a>`</script>",
+		"<header>x":                       tag + "<header>x",
+		"<html><head/><title>x</title>":   "<html><head/>" + tag + "<title>x</title>",
+		"\xef\xbb\xbf<!DOCTYPE html><p>x": "\xef\xbb\xbf<!DOCTYPE html>" + tag + "<p>x",
+		"<!-- \xc3\xc0 --><head>x":        "<!-- \xc3\xc0 --><head>" + tag + "x",
+	} {
+		if got := string(withAgent([]byte(in))); got != want {
+			t.Errorf("%q: got %q", in, got)
+		}
+	}
+}
+
 // Two sites on two proxies share the browser's cookies for 127.0.0.1: each
 // site still gets only its own.
 func TestBrowseCookiesKeepToTheirSite(t *testing.T) {
