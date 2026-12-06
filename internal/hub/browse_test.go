@@ -711,6 +711,27 @@ func TestBrowseFreshProxy(t *testing.T) {
 	}
 }
 
+func TestCutOrigin(t *testing.T) {
+	for _, c := range []struct {
+		addr, origin, rest string
+		ok                 bool
+	}{
+		{"http://localhost:3000", "http://localhost:3000", "", true},
+		{"http://localhost:3000/a?b#c", "http://localhost:3000", "/a?b#c", true},
+		{"http://localhost:3000?b", "http://localhost:3000", "?b", true},
+		{"http://localhost:3000#c", "http://localhost:3000", "#c", true},
+		{"http://localhost:30001/a", "http://localhost:3000", "", false},
+		{"https://example.com.cdn.net/a", "https://example.com", "", false},
+		{"https://example.com@evil.net/", "https://example.com", "", false},
+		{"/relative", "http://localhost:3000", "", false},
+		{"", "http://localhost:3000", "", false},
+	} {
+		if rest, ok := cutOrigin(c.addr, c.origin); rest != c.rest || ok != c.ok {
+			t.Errorf("cutOrigin(%q, %q) = %q, %v; want %q, %v", c.addr, c.origin, rest, ok, c.rest, c.ok)
+		}
+	}
+}
+
 func TestLocalCookie(t *testing.T) {
 	for in, want := range map[string]string{
 		"s=1; Domain=example.com; Secure; Path=/": "s=1; Path=/",
