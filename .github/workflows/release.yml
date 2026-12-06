@@ -3,7 +3,9 @@
 # hand to try the builds without publishing.
 #
 # The backends are pure Go, cross-compiled. The hub's window needs cgo and
-# each system's web view, so each hub is built on its own system.
+# each system's web view, so each hub is built on its own system. The builds
+# take no module cache (cache: false): a cache another workflow saved could
+# carry modules the release would then ship unchecked.
 name: Release
 
 on:
@@ -29,10 +31,11 @@ jobs:
     env:
       CGO_ENABLED: "0"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - run: go vet ./... && go test ./...
       - name: Build
         run: |
@@ -44,7 +47,7 @@ jobs:
           # No cgo for Windows on Arm here: that hub opens the page in the
           # browser, and keeps its console, which closing quits it.
           GOOS=windows GOARCH=arm64 go build -trimpath -ldflags="-s -X main.version=$VERSION" -o dist/claude-mux-windows-arm64.exe ./cmd/hub
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backends
           path: dist/*
@@ -52,16 +55,17 @@ jobs:
   mac:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - name: Build
         run: |
           scripts/macapp.sh "$VERSION" out
           mkdir dist
           ditto -c -k --keepParent out/claude-mux.app dist/claude-mux-mac.zip
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mac
           path: dist/*
@@ -74,13 +78,14 @@ jobs:
     env:
       CGO_ENABLED: "1"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - name: Build
         run: go build -trimpath -ldflags="-s -H=windowsgui -X main.version=$VERSION" -o dist/claude-mux-windows-amd64.exe ./cmd/hub
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
           path: dist/*
@@ -95,10 +100,11 @@ jobs:
     env:
       CGO_ENABLED: "1"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - name: Build
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libgtk-3-dev libwebkit2gtk-4.1-dev
@@ -107,7 +113,7 @@ jobs:
           mkdir pc
           printf 'Name: webkit2gtk-4.0\nDescription: webkit2gtk-4.1 by the old name\nVersion: 2.0\nRequires: webkit2gtk-4.1\n' > pc/webkit2gtk-4.0.pc
           PKG_CONFIG_PATH=$PWD/pc go build -trimpath -ldflags="-s -X main.version=$VERSION" -o dist/claude-mux-linux-${{ matrix.arch }} ./cmd/hub
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-${{ matrix.arch }}
           path: dist/*
@@ -119,7 +125,7 @@ jobs:
     permissions:
       contents: write # to create the release
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
