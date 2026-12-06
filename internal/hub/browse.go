@@ -471,11 +471,30 @@ func hasBody(res *http.Response) bool {
 // withAgent puts the agent's script first in an HTML page's head.
 func withAgent(body []byte) []byte {
 	tag := []byte(`<script src="` + agentPath + `"></script>`)
+	insert := func(at int) []byte { return append(append(append([]byte{}, body[:at]...), tag...), body[at:]...) }
 	lower := bytes.ToLower(body)
-	if i := bytes.Index(lower, []byte("<head")); i >= 0 {
-		if j := bytes.IndexByte(body[i:], '>'); j >= 0 {
-			at := i + j + 1
-			return append(append(append([]byte{}, body[:at]...), tag...), body[at:]...)
+	// Only before the page's first script: "<head" inside one (a "<header"
+	// in a template) would put the agent's </script> in it and end it there.
+	if s := bytes.Index(lower, []byte("<script")); s >= 0 {
+		lower = lower[:s]
+	}
+	for i := 0; ; {
+		k := bytes.Index(lower[i:], []byte("<head"))
+		if k < 0 {
+			break
+		}
+		i += k + len("<head")
+		if i < len(lower) && (lower[i] == '>' || lower[i] == ' ' || lower[i] == '\t' || lower[i] == '\n' || lower[i] == '\r') {
+			if j := bytes.IndexByte(lower[i:], '>'); j >= 0 {
+				return insert(i + j + 1)
+			}
+		}
+	}
+	// No head tag (it is optional): after the doctype, or the page would
+	// fall into quirks mode.
+	if t := bytes.TrimLeft(lower, " \t\r\n"); bytes.HasPrefix(t, []byte("<!doctype")) {
+		if j := bytes.IndexByte(t, '>'); j >= 0 {
+			return insert(len(lower) - len(t) + j + 1)
 		}
 	}
 	return append(tag, body...)
