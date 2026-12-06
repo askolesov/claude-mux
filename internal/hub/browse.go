@@ -91,6 +91,9 @@ type page struct {
 	key     string   // the value of its key cookie, a secret of its own
 	keyName string   // the key cookie's name: cmux-key-<port>
 
+	// conns are its connections to the site, through the backend (dial).
+	conns *http.Transport
+
 	// dialing is held while the proxy dials its site for the first time;
 	// pinned is the IP and port that dial reached, which every later
 	// connection dials (dial).
@@ -103,10 +106,12 @@ type page struct {
 	entries map[string]time.Time // the one-time keys of entry addresses, and until when they hold
 }
 
-// pages are the page proxies the hub runs, by environment and origin.
+// pages are the page proxies the hub runs, by environment and origin, and
+// the ones a hard reload replaced (open), which tabs may still be at.
 type pages struct {
-	mu  sync.Mutex
-	all map[string]*page
+	mu      sync.Mutex
+	all     map[string]*page
+	retired []*page
 }
 
 // pageKey names an environment's origin among the page proxies.
@@ -116,7 +121,16 @@ func pageKey(e *Env, u *url.URL) string { return fmt.Sprintf("%p %s://%s", e, u.
 // time a tab opens that origin (and stopped when no tab is at it any more,
 // closeUnused); it answers the entry address that leads to the proxy's
 // address for the real one (same path, query and fragment).
-func (ps *pages) open(e *Env, raw string) (string, error) {
+//
+// fresh (a hard reload) starts a new proxy for the origin in place of the
+// one there is: a new port is a new origin to the browser, so the page and
+// everything it loads miss the browser's cache, which keeps answers by
+// their whole address. The site's cookies carry on (startPage), the
+// origin's storage (localStorage, service workers) doesn't. Tabs still on
+// the old proxy keep it while they use it: it stops after idle without a
+// request (closeUnused), and they come to the new one when they open the
+// address again.
+func (ps *pages) open(e *Env, raw string, fresh bool) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", fmt.Errorf("%q isn't a web address", raw)
@@ -125,14 +139,18 @@ func (ps *pages) open(e *Env, raw string) (string, error) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	p := ps.all[key]
-	if p == nil {
-		if p, err = startPage(e, &url.URL{Scheme: u.Scheme, Host: u.Host}); err != nil {
+	if p == nil || fresh {
+		started, err := startPage(e, &url.URL{Scheme: u.Scheme, Host: u.Host})
+		if err != nil {
 			return "", err
+		}
+		if p != nil {
+			ps.retired = append(ps.retired, p)
 		}
 		if ps.all == nil {
 			ps.all = map[string]*page{}
 		}
-		ps.all[key] = p
+		ps.all[key], p = started, started
 	}
 	return p.entry(u), nil
 }
@@ -188,16 +206,25 @@ func (p *page) hasKey(r *http.Request) bool {
 }
 
 // closeUnused stops the page proxies that no tab is at any more: their
-// key isn't in used (pageKey), and they have served nothing for idle.
+// key isn't in used (pageKey), and they have served nothing for idle. A
+// replaced proxy stops after idle whether or not a tab is at its origin:
+// the tabs there go to the new one.
 func (ps *pages) closeUnused(used map[string]bool, idle time.Duration) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	for k, p := range ps.all {
 		if !used[k] && p.idleFor() >= idle {
-			_ = p.srv.Close()
+			p.close()
 			delete(ps.all, k)
 		}
 	}
+	ps.retired = slices.DeleteFunc(ps.retired, func(p *page) bool {
+		if p.idleFor() < idle {
+			return false
+		}
+		p.close()
+		return true
+	})
 }
 
 // close stops the page proxies of an environment, or every one for nil.
@@ -206,10 +233,23 @@ func (ps *pages) close(e *Env) {
 	defer ps.mu.Unlock()
 	for k, p := range ps.all {
 		if e == nil || p.env == e {
-			_ = p.srv.Close()
+			p.close()
 			delete(ps.all, k)
 		}
 	}
+	ps.retired = slices.DeleteFunc(ps.retired, func(p *page) bool {
+		if e != nil && p.env != e {
+			return false
+		}
+		p.close()
+		return true
+	})
+}
+
+// close stops the proxy, with its connections to the site.
+func (p *page) close() {
+	_ = p.srv.Close()
+	p.conns.CloseIdleConnections()
 }
 
 // idleFor is how long the proxy has served nothing: 0 while it serves.
@@ -276,6 +316,11 @@ func startPage(e *Env, target *url.URL) (*page, error) {
 		cookies: "cmx" + hex.EncodeToString(sum[:4]) + "~", last: time.Now(),
 		key: rand.Text(), keyName: "cmux-key-" + port, entries: map[string]time.Time{}}
 	p.origins = []string{p.origin, "http://localhost:" + port}
+	p.conns = &http.Transport{
+		DialContext:         func(ctx context.Context, _, addr string) (net.Conn, error) { return p.dial(ctx, addr) },
+		TLSHandshakeTimeout: 10 * time.Second,
+		ForceAttemptHTTP2:   false,
+	}
 	p.agent = bytes.Replace(pageAgent, []byte(cookiePlaceholder), []byte(p.cookies), 1)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -293,11 +338,7 @@ func startPage(e *Env, target *url.URL) (*page, error) {
 				r.Out.Header.Set("Referer", target.Scheme+"://"+target.Host+strings.TrimPrefix(ref, p.origin))
 			}
 		},
-		Transport: &http.Transport{
-			DialContext:         func(ctx context.Context, _, addr string) (net.Conn, error) { return p.dial(ctx, addr) },
-			TLSHandshakeTimeout: 10 * time.Second,
-			ForceAttemptHTTP2:   false,
-		},
+		Transport:      p.conns,
 		ModifyResponse: p.modify,
 		// The error shows in the tab's frame, which is white like a page
 		// with no colours of its own: dark text, the light theme's

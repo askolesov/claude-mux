@@ -204,11 +204,13 @@ func (hh handler) seenWhatsNew(c *gin.Context) {
 }
 
 // browse answers where a browser tab shows an address of its environment
-// (env, its id): the address on the page proxy for its origin (browse.go).
+// (env, its id): the address on the page proxy for its origin (browse.go),
+// on a new one for a hard reload (fresh).
 func (hh handler) browse(c *gin.Context) {
 	var req struct {
-		Env string `json:"env" binding:"required"`
-		URL string `json:"url" binding:"required"`
+		Env   string `json:"env" binding:"required"`
+		URL   string `json:"url" binding:"required"`
+		Fresh bool   `json:"fresh"`
 	}
 	if !bind(c, &req) {
 		return
@@ -218,7 +220,7 @@ func (hh handler) browse(c *gin.Context) {
 		respond(c, nil, errNoEnv)
 		return
 	}
-	u, err := hh.hub.pages.open(e, req.URL)
+	u, err := hh.hub.pages.open(e, req.URL, req.Fresh)
 	respond(c, gin.H{"url": u}, err)
 }
 
