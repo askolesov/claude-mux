@@ -22,7 +22,7 @@ func main() {
 		os.Exit(backend.Tab(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	home, _ := os.UserHomeDir()
-	stateDir := flag.String("state", filepath.Join(home, ".claude-mux"), "where sessions, saved conversations and the hooks file are kept")
+	stateDir := flag.String("state", filepath.Join(home, ".claude-mux"), "where the tabs (backend.json) and the hooks file are kept; the conversations are claude's own")
 	defaultCwd := flag.String("cwd", home, "default directory for new sessions")
 	global := flag.String("global", "", "the startup message every tab gets before its own: base64url of {\"enabled\", \"message\"}")
 	flag.Parse()
