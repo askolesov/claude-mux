@@ -2281,8 +2281,16 @@ function openMenu(at, target) {
   const r = menu.getBoundingClientRect();
   menu.style.left = Math.min(at.x, innerWidth - r.width - 8) + "px";
   menu.style.top = Math.min(at.y, innerHeight - r.height - 8) + "px";
+  // Focus for the arrow keys; it shows only when they are used (the style
+  // takes :focus-visible), so a menu opened with the mouse lights nothing up.
   menu.querySelector("button")?.focus();
 }
+// Focus follows the mouse, as in a native menu: the arrows go on from the
+// item under it, and one item is lit at a time.
+$("menu").addEventListener("mouseover", (e) => {
+  const b = e.target.closest("#menu button");
+  if (b && b !== document.activeElement) b.focus({ preventScroll: true });
+});
 $("menu").addEventListener("keydown", (e) => {
   const items = [...$("menu").querySelectorAll("button")];
   const i = items.indexOf(document.activeElement);

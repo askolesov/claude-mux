@@ -239,7 +239,9 @@ body:not(.term-scrollbar) .term .xterm-viewport { scrollbar-width: none; }
 .menu.plus { width: 200px; }
 #newTab.pressed { background: var(--sel); color: var(--text); }
 .menu button kbd { font: 11px Inter, system-ui, sans-serif; color: var(--muted); }
-.menu button:hover, .menu button:focus { background: var(--sel); }
+.menu button:hover, .menu button:focus-visible { background: var(--sel); }
+/* The arrows took over from the mouse: only their item is lit. */
+.menu:has(button:focus-visible) button:hover:not(:focus-visible) { background: none; }
 .menu button.danger { color: var(--danger); }
 .menu hr { border: 0; height: 1px; background: var(--line); margin: 4px 6px; }
 
