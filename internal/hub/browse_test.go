@@ -74,7 +74,7 @@ func TestBrowseThroughTheBackend(t *testing.T) {
 	var ps pages
 	defer ps.close(nil)
 
-	local, err := ps.open(e, site.URL+"/home?q=1#top")
+	local, err := ps.open(e, site.URL+"/home?q=1#top", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestBrowseThroughTheBackend(t *testing.T) {
 		!strings.HasSuffix(local, "&to=%2Fhome%3Fq%3D1#top") {
 		t.Fatalf("entry address %q", local)
 	}
-	if again, _ := ps.open(e, site.URL+"/other"); origin(again) != origin(local) {
+	if again, _ := ps.open(e, site.URL+"/other", false); origin(again) != origin(local) {
 		t.Errorf("same origin, another port: %q", again)
 	}
 
@@ -137,7 +137,7 @@ func TestBrowseNothingListening(t *testing.T) {
 	e := connectedEnv(t)
 	var ps pages
 	defer ps.close(nil)
-	local, err := ps.open(e, "http://"+addr+"/")
+	local, err := ps.open(e, "http://"+addr+"/", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestBrowsePinsTheFirstAddress(t *testing.T) {
 	e := envServedBy(t, dialer)
 	var ps pages
 	defer ps.close(nil)
-	local, err := ps.open(e, "http://rebind.test:8080/")
+	local, err := ps.open(e, "http://rebind.test:8080/", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestBrowsePinsTheFirstAddress(t *testing.T) {
 
 func TestBrowseRefusesOtherSchemes(t *testing.T) {
 	var ps pages
-	if _, err := ps.open(nil, "file:///etc/passwd"); err == nil {
+	if _, err := ps.open(nil, "file:///etc/passwd", false); err == nil {
 		t.Error("took a file address")
 	}
 }
@@ -262,7 +262,7 @@ func TestBrowseCookiesKeepToTheirSite(t *testing.T) {
 	client := &http.Client{Jar: jar}
 	get := func(raw string) {
 		t.Helper()
-		local, err := ps.open(e, raw)
+		local, err := ps.open(e, raw, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -292,7 +292,7 @@ func TestBrowseCookiesKeepToTheirSite(t *testing.T) {
 	}
 
 	// The agent reads and writes document.cookie with the same prefix.
-	local, _ := ps.open(e, a.URL+"/")
+	local, _ := ps.open(e, a.URL+"/", false)
 	res, err := client.Get(origin(local) + agentPath)
 	if err != nil {
 		t.Fatal(err)
@@ -322,7 +322,7 @@ func TestBrowseLoginOutlivesRename(t *testing.T) {
 	client := &http.Client{Jar: jar}
 	get := func(e *Env) string {
 		t.Helper()
-		local, err := ps.open(e, site.URL+"/")
+		local, err := ps.open(e, site.URL+"/", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -354,7 +354,7 @@ func TestBrowseRefusesWritesFromOtherOrigins(t *testing.T) {
 	e := connectedEnv(t)
 	var ps pages
 	defer ps.close(nil)
-	local, err := ps.open(e, site.URL+"/")
+	local, err := ps.open(e, site.URL+"/", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestBrowseNeedsTheKey(t *testing.T) {
 	e := connectedEnv(t)
 	var ps pages
 	defer ps.close(nil)
-	local, err := ps.open(e, site.URL+"/docs?q=1")
+	local, err := ps.open(e, site.URL+"/docs?q=1", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +487,7 @@ func TestBrowseNeedsTheKey(t *testing.T) {
 		t.Errorf("an entry address again: %d", code)
 	}
 	// Not after a while.
-	stale, _ := ps.open(e, site.URL+"/")
+	stale, _ := ps.open(e, site.URL+"/", false)
 	p := ps.all[pageKey(e, &url.URL{Scheme: "http", Host: strings.TrimPrefix(site.URL, "http://")})]
 	p.mu.Lock()
 	for k := range p.entries {
@@ -499,7 +499,7 @@ func TestBrowseNeedsTheKey(t *testing.T) {
 	}
 	// Only to the proxy itself.
 	for _, to := range []string{"//evil.example/x", "/\\evil.example", "https://evil.example/"} {
-		entry, _ := ps.open(e, site.URL+"/")
+		entry, _ := ps.open(e, site.URL+"/", false)
 		entry, _, _ = strings.Cut(entry, "&to=")
 		entry += "&to=" + url.QueryEscape(to)
 		req, _ := http.NewRequest(http.MethodGet, entry, nil)
@@ -531,7 +531,7 @@ func TestBrowseAgentOnlyInABody(t *testing.T) {
 	e := connectedEnv(t)
 	var ps pages
 	defer ps.close(nil)
-	local, err := ps.open(e, site.URL+"/")
+	local, err := ps.open(e, site.URL+"/", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +573,7 @@ func TestBrowseClosesUnusedPages(t *testing.T) {
 	e := connectedEnv(t)
 	h.envs = []*Env{e}
 	defer h.pages.close(nil)
-	local, err := h.pages.open(e, site.URL+"/")
+	local, err := h.pages.open(e, site.URL+"/", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -596,6 +596,100 @@ func TestBrowseClosesUnusedPages(t *testing.T) {
 	if res, err := http.Get(local); err == nil {
 		_ = res.Body.Close()
 		t.Error("still serving")
+	}
+}
+
+// A hard reload (fresh) opens the origin on a new proxy, a new port, which
+// still sends the site the cookies it set through the old one. The old proxy
+// serves the tabs still at it until it has been idle a while, even with a
+// tab at its origin, and finishes what it is serving.
+func TestBrowseFreshProxy(t *testing.T) {
+	slow, release := make(chan struct{}), make(chan struct{})
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login":
+			w.Header().Set("Set-Cookie", "sid=1; Path=/")
+		case "/slow":
+			close(slow)
+			<-release
+		}
+		_, _ = io.WriteString(w, "cookie: "+r.Header.Get("Cookie"))
+	}))
+	defer site.Close()
+	h, err := New(t.TempDir(), Backends{}, Connectors{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := connectedEnv(t)
+	h.envs = []*Env{e}
+	e.backend = []byte(`{"sessions":[{"kind":"browser","url":"` + site.URL + `/"}]}`)
+	defer h.pages.close(nil)
+	b := browser()
+	get := func(addr string) string {
+		t.Helper()
+		res, err := b.Get(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		return string(body)
+	}
+
+	old, err := h.pages.open(e, site.URL+"/login", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get(old)
+	inFlight := make(chan string)
+	go func() {
+		res, err := b.Get(origin(old) + "/slow")
+		if err != nil {
+			inFlight <- err.Error()
+			return
+		}
+		body, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		inFlight <- string(body)
+	}()
+	<-slow
+
+	fresh, err := h.pages.open(e, site.URL+"/me", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if origin(fresh) == origin(old) {
+		t.Fatalf("a hard reload on the same port: %s", fresh)
+	}
+	if got := get(fresh); got != "cookie: sid=1" {
+		t.Errorf("the new proxy sent the site %q", got)
+	}
+	if got := get(origin(old) + "/me"); got != "cookie: sid=1" {
+		t.Errorf("the old proxy, still open: %q", got)
+	}
+
+	// Idle for a nanosecond is enough to close it, but not while it serves
+	// (idleFor), and the proxy counts a request done just after its answer.
+	h.pages.closeUnused(h.pagesInUse(), time.Nanosecond)
+	if len(h.pages.retired) != 1 {
+		t.Fatal("the old proxy closed while it served")
+	}
+	close(release)
+	if got := <-inFlight; got != "cookie: sid=1" {
+		t.Errorf("the request in flight: %q", got)
+	}
+	for end := time.Now().Add(5 * time.Second); len(h.pages.retired) > 0 && time.Now().Before(end); {
+		h.pages.closeUnused(h.pagesInUse(), time.Nanosecond)
+	}
+	if len(h.pages.retired) != 0 || len(h.pages.all) != 1 {
+		t.Fatalf("after its last request: %d replaced, %d current", len(h.pages.retired), len(h.pages.all))
+	}
+	if res, err := http.Get(origin(old) + "/me"); err == nil {
+		_ = res.Body.Close()
+		t.Error("the old proxy still serves")
+	}
+	if got := get(origin(fresh) + "/me"); got != "cookie: sid=1" {
+		t.Errorf("the new proxy, after the old one closed: %q", got)
 	}
 }
 

@@ -407,6 +407,14 @@ sequenceDiagram
   reload) work as on the real address. https addresses are fetched over
   TLS, checked as usual. A proxy that no tab is at any more stops after 10
   minutes without a request.
+- A hard reload (Shift with Reload, ⇧⌘R, or Hard reload in the tab's
+  menu) opens the address on a new proxy for its origin. A new port is a
+  new origin, so the page and everything it loads miss the browser's
+  cache, which keeps answers by their whole address; the site's cookies
+  carry on (below), the origin's storage (`localStorage`, service workers)
+  starts empty, as after a restart of the hub. Other tabs at the origin
+  stay on the old proxy until they open the address again; it stops after
+  10 minutes without a request.
 - The backend resolves the site's name for the proxy's first connection
   and says which IP it reached; every later connection of that proxy goes
   to that IP, so a site can't point its name at an address inside the

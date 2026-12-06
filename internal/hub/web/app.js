@@ -587,7 +587,7 @@ function renderPageHead(t) {
   $("head").innerHTML = `<span class="tname">${esc(t.name)}</span><span class="crumb short">${esc(crumbOf(t))}</span>
     <button class="icon-btn pnav" id="pBack" title="Back (${MOD}[)" aria-label="Back">${ICON("m15 18-6-6 6-6")}</button>
     <button class="icon-btn pnav" id="pFwd" title="Forward (${MOD}])" aria-label="Forward">${ICON("m9 18 6-6-6-6")}</button>
-    <button class="icon-btn pnav" id="pReload" title="${v?.loading ? "Stop" : `Reload (${MOD}R)`}" aria-label="${v?.loading ? "Stop" : "Reload"}">${v?.loading ? ICON("M18 6 6 18M6 6l12 12") : ICON("M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5")}</button>
+    <button class="icon-btn pnav" id="pReload" title="${v?.loading ? "Stop" : `Reload (${MOD}R); with Shift, a hard reload (${SHIFT_MOD}R)`}" aria-label="${v?.loading ? "Stop" : "Reload"}">${v?.loading ? ICON("M18 6 6 18M6 6l12 12") : ICON("M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5")}</button>
     <input class="addr${v?.away ? " away" : ""}" id="pAddr" value="${esc(pageAddress(t))}"${v?.away ? ` title="claude-mux can't follow this page (another site, or not a web page): Back or Reload opens this address again"` : ""} spellcheck="false" autocomplete="off" aria-label="Address">
     <button class="icon-btn" id="pOut" title="Open in your default browser" aria-label="Open in your default browser">${ICON("M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5")}</button>${MORE}`;
   syncNav(v);
@@ -889,8 +889,10 @@ function dropView(key) {
   v.el.remove();
   views.delete(key);
 }
-// openPage points a browser tab's frame at an address of its environment.
-async function openPage(key, url) {
+// openPage points a browser tab's frame at an address of its environment;
+// fresh, for a hard reload, on a new proxy, where the page and what it loads
+// miss the browser's cache (browse.go).
+async function openPage(key, url, { fresh = false } = {}) {
   const t = tab(key);
   const v = views.get(key);
   if (!t || !v || !url) return;
@@ -900,7 +902,7 @@ async function openPage(key, url) {
   v.href = url;
   render();
   try {
-    const { url: local } = await request("POST", "/hub/browse", { env: t.env, url });
+    const { url: local } = await request("POST", "/hub/browse", { env: t.env, url, fresh });
     const real = new URL(url), proxied = new URL(local);
     v.real = real.origin;
     v.local = proxied.origin;
@@ -923,6 +925,7 @@ function pageAddress(t) {
 function pageCmd(key, cmd) {
   const v = views.get(key);
   if (!v) return;
+  if (cmd === "hard-reload") { openPage(key, v.href || tab(key)?.url, { fresh: true }); return; }
   if ((cmd === "reload" || (cmd === "back" && v.away)) && !v.ready) { openPage(key, v.href || tab(key)?.url); return; }
   // A page that hasn't spoken yet may not be one that can (ensureView): stop
   // the spinner at least.
@@ -964,7 +967,7 @@ const PAGE_MOD = isMac ? "meta" : "ctrl";
 const PAGE_KEYS = new Set([
   ...["KeyK", "KeyT", "KeyN", "Comma", "KeyI", "KeyR", "BracketLeft", "BracketRight", "Digit1", "Digit2", "Digit3",
     "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9"].map((code) => `${PAGE_MOD}+${code}`),
-  ...["KeyK", "KeyC", "ArrowUp", "ArrowDown"].map((code) => `${PAGE_MOD}+shift+${code}`),
+  ...["KeyK", "KeyC", "KeyR", "ArrowUp", "ArrowDown"].map((code) => `${PAGE_MOD}+shift+${code}`),
   "ctrl+Tab", "ctrl+shift+Tab", "alt+KeyN", "alt+KeyT", "alt+KeyB", "alt+shift+KeyN",
 ]);
 const pageKey = (d) => [d.ctrl && "ctrl", d.meta && "meta", d.alt && "alt", d.shift && "shift", String(d.code)].filter(Boolean).join("+");
@@ -1980,7 +1983,7 @@ $("head").addEventListener("click", (e) => {
   if (t?.kind !== "browser") return;
   if (e.target.closest("#pBack")) pageCmd(t.key, "back");
   else if (e.target.closest("#pFwd")) pageCmd(t.key, "forward");
-  else if (e.target.closest("#pReload")) pageCmd(t.key, views.get(t.key)?.loading ? "stop" : "reload");
+  else if (e.target.closest("#pReload")) pageCmd(t.key, e.shiftKey ? "hard-reload" : views.get(t.key)?.loading ? "stop" : "reload");
   else if (e.target.closest("#pOut")) openExternal(t);
 });
 $("head").addEventListener("keydown", (e) => {
@@ -2246,7 +2249,7 @@ function menuItems(target) {
   if (!t) return [];
   const head = [["tab-settings", "Tab settings…", MOD + "I"], ["rename", "Rename", "F2"], ["duplicate", "Duplicate", ""], ["move", "Move to…", ""], null];
   const close = ["close", "Close tab", MOD + "W", "danger"];
-  if (t.kind === "browser") return [...head, ["reload", "Reload", MOD + "R"], ["copy-address", "Copy address", SHIFT_MOD + "C"], ["open-external", "Open in default browser", ""], null, close];
+  if (t.kind === "browser") return [...head, ["reload", "Reload", MOD + "R"], ["hard-reload", "Hard reload", SHIFT_MOD + "R"], ["copy-address", "Copy address", SHIFT_MOD + "C"], ["open-external", "Open in default browser", ""], null, close];
   if (dead(t)) return [...head, ["start", t.kind === "terminal" ? "Start the shell" : "Resume", "↵"], close];
   return [...head, ["restart", t.kind === "terminal" ? "Restart shell" : "Restart", ""], close];
 }
@@ -2369,8 +2372,8 @@ async function act(what, target) {
       terms.get(t.key)?.term.focus();
     } else if (what === "restart") {
       if (t.status !== "working" || await sure(`Restart ${t.name}?`, "It is working: the turn in progress is cut off. Its conversation continues.", "Restart")) await api(envId, "POST", `/api/sessions/${t.id}/restart`);
-    } else if (what === "reload") {
-      pageCmd(t.key, "reload");
+    } else if (what === "reload" || what === "hard-reload") {
+      pageCmd(t.key, what);
     } else if (what === "copy-address") {
       copyText(pageAddress(t));
     } else if (what === "open-external") {
@@ -2465,9 +2468,9 @@ window.addEventListener("keydown", (e) => {
     if (!dialog) step(e.shiftKey ? -1 : 1);
     return;
   }
-  // A browser tab's keys: reload, back, forward, copy the address.
+  // A browser tab's keys: reload (with Shift, hard), back, forward, copy the address.
   const bt = tab(selected)?.kind === "browser" && !dialog ? tab(selected) : null;
-  if (bt && mod && !e.altKey && !e.shiftKey && e.code === "KeyR") { e.preventDefault(); e.stopPropagation(); pageCmd(bt.key, "reload"); return; }
+  if (bt && mod && !e.altKey && e.code === "KeyR") { e.preventDefault(); e.stopPropagation(); pageCmd(bt.key, e.shiftKey ? "hard-reload" : "reload"); return; }
   if (bt && mod && !e.altKey && !e.shiftKey && (e.code === "BracketLeft" || e.code === "BracketRight")) {
     e.preventDefault(); e.stopPropagation();
     pageCmd(bt.key, e.code === "BracketLeft" ? "back" : "forward");
