@@ -34,17 +34,13 @@
     tell(document.readyState === "complete" ? "loaded" : "loading");
   });
   // claude-mux's keys work while the page has the focus too: the window
-  // doesn't see keys pressed in a frame, so the agent hands those on.
-  // The window acts only on the ones it allows (PAGE_KEYS in app.js).
-  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-  const MOD_KEYS = new Set(["KeyK", "KeyT", "KeyW", "KeyN", "Comma", "KeyI", "KeyR", "BracketLeft", "BracketRight",
-    "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "ArrowUp", "ArrowDown"]);
+  // doesn't see keys pressed in a frame, so the agent hands those on. Which
+  // ones is the window's to say (PAGE_KEYS in app.js): it sends the list in
+  // answer to the agent's word, and the page keeps every other key.
+  let keys = new Set();
   window.addEventListener("keydown", (e) => {
-    const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-    const ours = (mod && !e.altKey && (MOD_KEYS.has(e.code) || (e.shiftKey && e.code === "KeyC")))
-      || (e.ctrlKey && !e.metaKey && e.code === "Tab")
-      || (e.altKey && !e.metaKey && !e.ctrlKey && ["KeyN", "KeyT", "KeyB"].includes(e.code));
-    if (!ours) return;
+    const key = [e.ctrlKey && "ctrl", e.metaKey && "meta", e.altKey && "alt", e.shiftKey && "shift", e.code].filter(Boolean).join("+");
+    if (!keys.has(key)) return;
     e.preventDefault();
     e.stopPropagation();
     window.parent.postMessage({ claudeMux: "key", code: e.code, key: e.key, meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey }, "*");
@@ -56,6 +52,7 @@
       case "forward": history.forward(); break;
       case "reload": location.reload(); break;
       case "stop": window.stop(); tell("loaded"); break;
+      case "keys": keys = new Set(e.data.keys); break;
     }
   });
 })();

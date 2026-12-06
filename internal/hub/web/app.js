@@ -957,12 +957,13 @@ async function openExternal(t) {
     say(err.message);
   }
 }
-// The keys a browser tab's page may press for the window: the ones the page
-// script hands on (page-agent.js), less ⌘W. The script runs inside the page,
-// which can change it or post messages of its own, so what it sends is
-// trusted no further than this: a page can't close a tab, and it presses
-// keys only while it is the selected tab's and has the focus. Written as
-// modifiers, then the key's code: "meta+shift+KeyC".
+// The keys a browser tab's page may press for the window, which the page
+// script (page-agent.js) is sent and hands on; the page keeps every other
+// key. The script runs inside the page, which can change it or post
+// messages of its own, so what it sends is trusted no further than this: a
+// page can't close a tab, and it presses keys only while it is the selected
+// tab's and has the focus. Written as modifiers, then the key's code:
+// "meta+shift+KeyC".
 const PAGE_MOD = isMac ? "meta" : "ctrl";
 const PAGE_KEYS = new Set([
   ...["KeyK", "KeyT", "KeyN", "Comma", "KeyI", "KeyR", "BracketLeft", "BracketRight", "Digit1", "Digit2", "Digit3",
@@ -977,6 +978,7 @@ window.addEventListener("message", (e) => {
   if (!e.data || (e.data.claudeMux !== "page" && e.data.claudeMux !== "key")) return;
   const v = [...views.values()].find((x) => x.frame.contentWindow === e.source);
   if (!v) return;
+  if (e.data.claudeMux === "page") e.source.postMessage({ claudeMux: "keys", keys: [...PAGE_KEYS] }, "*");
   if (e.data.claudeMux === "key") {
     const d = e.data;
     if (v.key !== selected || document.activeElement !== v.frame || !PAGE_KEYS.has(pageKey(d))) return;

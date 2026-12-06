@@ -444,10 +444,12 @@ sequenceDiagram
   origin, which the window can't look into: the agent posts the page's
   address, title and loading state to the window, does back, forward,
   reload and stop for it, and hands on claude-mux's keys (⌘K, ⌘R, ⌥N…)
-  pressed while the page has the focus. The window takes messages only
-  from its own frames, acts only on the keys on its list (`PAGE_KEYS`),
-  and only from the selected tab's frame while it has the focus. ⌘W
-  pressed in a page does nothing: click the sidebar first.
+  pressed while the page has the focus. Which keys is the window's list
+  (`PAGE_KEYS`), which it sends the agent in answer to its first message;
+  the page keeps every other key. The window takes messages only from its
+  own frames, acts only on the keys on that list, and only from the
+  selected tab's frame while it has the focus. ⌘W pressed in a page does
+  nothing: click the sidebar first.
 - The address line shows the real address, and only an address on the
   proxy's own origin counts: a page can't put another origin in the
   address line (or in Copy address and Open in default browser). Typing
