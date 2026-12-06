@@ -106,3 +106,204 @@ func TestPluginSkill(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestTabMoveAndGroups(t *testing.T) {
+	shellOverride = "/bin/sh"
+	t.Cleanup(func() { shellOverride = "" })
+	m := newTestManager(t)
+	srv := httptest.NewServer(NewHookHandler(m, "tok"))
+	defer srv.Close()
+	me, _ := m.Create(KindTerminal, "me", "", "", Options{})
+	bots, _ := m.CreateGroup("bots", "", "")
+	sub, _ := m.CreateGroup("secretary", bots.ID, "")
+	a, _ := m.Create(KindTerminal, "a", sub.ID, "", Options{})
+	b, _ := m.Create(KindTerminal, "b", bots.ID, "", Options{})
+
+	// group new / rename
+	out, code := tabCmd(t, srv, me.ID, "group", "new", "planner", "--group", "bots")
+	if code != 0 || !strings.Contains(out, "planner") {
+		t.Fatalf("group new: %d %s", code, out)
+	}
+	if out, code = tabCmd(t, srv, me.ID, "group", "rename", "planner", "plans"); code != 0 {
+		t.Fatalf("group rename: %s", out)
+	}
+	var plans Group
+	for _, g := range m.Groups() {
+		if g.Name == "plans" {
+			plans = g
+		}
+	}
+	if plans.Parent != bots.ID {
+		t.Fatalf("group not in bots: %+v", plans)
+	}
+
+	// move a tab into a group, before a sibling; then to the top level
+	if out, code = tabCmd(t, srv, me.ID, "move", "a", "--group", "bots", "--before", "b"); code != 0 {
+		t.Fatalf("move: %s", out)
+	}
+	if v := a.View(); v.Parent != bots.ID || v.Order >= b.View().Order {
+		t.Fatalf("a not before b in bots: %+v vs %+v", v, b.View())
+	}
+	if out, code = tabCmd(t, srv, me.ID, "move", "b", "--top"); code != 0 || b.View().Parent != "" {
+		t.Fatalf("move --top: %s %+v", out, b.View())
+	}
+	if out, code = tabCmd(t, srv, me.ID, "move", "b", "--after", "a"); code != 0 || b.View().Parent != bots.ID ||
+		b.View().Order <= a.View().Order {
+		t.Fatalf("move --after (into a's group): %s %+v", out, b.View())
+	}
+	// a group moves too, by name
+	if out, code = tabCmd(t, srv, me.ID, "move", "plans", "--top"); code != 0 {
+		t.Fatalf("move group: %s", out)
+	}
+	for _, g := range m.Groups() {
+		if g.ID == plans.ID && g.Parent != "" {
+			t.Errorf("group not moved to top: %+v", g)
+		}
+	}
+
+	// group delete: what it held moves up, no tab closes
+	_, _ = tabCmd(t, srv, me.ID, "move", "a", "--group", "secretary")
+	if out, code = tabCmd(t, srv, me.ID, "group", "delete", "secretary"); code != 0 {
+		t.Fatalf("group delete: %s", out)
+	}
+	if v := a.View(); v.Parent != bots.ID || !a.running() {
+		t.Errorf("a after its group was deleted: %+v running=%v", v, a.running())
+	}
+
+	// errors
+	for _, args := range [][]string{
+		{"move", "a"}, // nowhere to go
+		{"move", "a", "--group", "bots", "--top"},      // two places
+		{"move", "a", "--before", "b", "--after", "b"}, // both
+		{"move", "nope", "--top"},
+		{"group", "delete", "nope"},
+		{"group", "frob"},
+	} {
+		if out, code := tabCmd(t, srv, me.ID, args...); code == 0 {
+			t.Errorf("%q succeeded: %s", args, out)
+		}
+	}
+	_, _ = m.CreateGroup("dup", "", "")
+	_, _ = m.CreateGroup("dup", "", "")
+	if out, code := tabCmd(t, srv, me.ID, "group", "delete", "dup"); code == 0 || !strings.Contains(out, "2 groups") {
+		t.Errorf("ambiguous group name: %d %s", code, out)
+	}
+}
+
+func TestTabSetAndRestart(t *testing.T) {
+	shellOverride = "/bin/sh"
+	t.Cleanup(func() { shellOverride = "" })
+	m := newTestManager(t)
+	srv := httptest.NewServer(NewHookHandler(m, "tok"))
+	defer srv.Close()
+	me, _ := m.Create(KindTerminal, "me", "", "", Options{})
+	w, _ := m.Create(KindTerminal, "w", "", "", Options{Cwd: os.TempDir()})
+	b, _ := m.Create(KindBrowser, "b", "", "", Options{URL: "http://localhost:1"})
+	// a Claude tab that runs nothing (no claude in tests)
+	cl := &Session{SavedTab: SavedTab{ID: "c1", Kind: KindClaude, Name: "cl", Cwd: os.TempDir(), Args: []string{"--chrome"}}}
+	m.mu.Lock()
+	m.sessions = append(m.sessions, cl)
+	m.mu.Unlock()
+
+	// a startup message on, then off; other settings untouched
+	if out, code := tabCmd(t, srv, me.ID, "set", "cl", "--message", "/bot-secretary"); code != 0 {
+		t.Fatalf("set --message: %s", out)
+	}
+	if v := cl.View(); !v.StartupMessage.Enabled || v.StartupMessage.Message != "/bot-secretary" || v.Cwd == "" ||
+		len(v.Args) != 1 {
+		t.Fatalf("after set: %+v", v.SavedTab)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "set", "cl", "--no-message"); code != 0 {
+		t.Fatalf("set --no-message: %s", out)
+	}
+	if v := cl.View(); v.StartupMessage.Enabled || v.StartupMessage.Message != "/bot-secretary" {
+		t.Fatalf("--no-message should switch it off and keep the text: %+v", v.StartupMessage)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "set", "cl", "--message-on"); code != 0 || !cl.View().StartupMessage.Enabled {
+		t.Fatalf("--message-on: %s %+v", out, cl.View().StartupMessage)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "set", "cl", "--args", "--chrome --verbose"); code != 0 || len(cl.View().Args) != 2 {
+		t.Fatalf("set --args: %s %+v", out, cl.View().Args)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "set", "b", "--url", "http://localhost:2"); code != 0 ||
+		b.View().URL != "http://localhost:2" {
+		t.Fatalf("set --url: %s %+v", out, b.View().SavedTab)
+	}
+	for _, args := range [][]string{
+		{"set", "w"}, // nothing to set
+		{"set", "w", "--message", "x", "--no-message"},
+		{"set", "nope", "--message", "x"},
+		{"set", "w", "--message", "x"}, // a terminal takes no startup message
+		{"set", "b", "--cwd", "/tmp"},  // a browser tab has no directory
+	} {
+		if out, code := tabCmd(t, srv, me.ID, args...); code == 0 {
+			t.Errorf("%q succeeded: %s", args, out)
+		}
+	}
+
+	// restart: the process is replaced
+	waitFor(t, "w running", w.running)
+	if out, code := tabCmd(t, srv, me.ID, "restart", "w"); code != 0 {
+		t.Fatalf("restart: %s", out)
+	}
+	waitFor(t, "w running again", w.running)
+}
+
+func TestTabMoveEdges(t *testing.T) {
+	shellOverride = "/bin/sh"
+	t.Cleanup(func() { shellOverride = "" })
+	m := newTestManager(t)
+	srv := httptest.NewServer(NewHookHandler(m, "tok"))
+	defer srv.Close()
+	me, _ := m.Create(KindTerminal, "me", "", "", Options{})
+	bots, _ := m.CreateGroup("bots", "", "")
+	sec, _ := m.CreateGroup("secretary", bots.ID, "")
+	tab, _ := m.Create(KindTerminal, "secretary", sec.ID, "", Options{})
+	br, _ := m.Create(KindBrowser, "page", "", "", Options{URL: "http://localhost:1"})
+
+	// a tab and a group share a name: refused, by id it works
+	if out, code := tabCmd(t, srv, me.ID, "move", "secretary", "--top"); code == 0 || !strings.Contains(out, "id") {
+		t.Errorf("ambiguous tab/group name moved: %d %s", code, out)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "move", tab.ID, "--group", "bots"); code != 0 || tab.View().Parent != bots.ID {
+		t.Fatalf("move by id: %s", out)
+	}
+	// a group into its own descendant
+	if out, code := tabCmd(t, srv, me.ID, "move", "bots", "--group", sec.ID); code == 0 {
+		t.Errorf("group moved into itself: %s", out)
+	}
+	// relative to itself, and an anchor outside --group: clear errors naming the ref
+	if out, code := tabCmd(t, srv, me.ID, "move", "me", "--before", "me"); code == 0 || !strings.Contains(out, "itself") {
+		t.Errorf("before itself: %d %s", code, out)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "move", "me", "--group", sec.ID, "--after", "page"); code == 0 || !strings.Contains(out, `"page"`) {
+		t.Errorf("anchor outside the group: %d %s", code, out)
+	}
+	// names with a slash
+	if out, code := tabCmd(t, srv, me.ID, "group", "new", "org/repo", "--top"); code != 0 {
+		t.Fatalf("group new with slash: %s", out)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "group", "rename", "org/repo", "repo"); code != 0 {
+		t.Errorf("group rename with slash: %s", out)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "rename", "page", "a/b"); code != 0 {
+		t.Fatalf("rename to slash: %s", out)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "move", "a/b", "--group", "bots"); code != 0 || br.View().Parent != bots.ID {
+		t.Errorf("move a tab named with a slash: %s", out)
+	}
+	// restart of a browser tab is refused
+	if out, code := tabCmd(t, srv, me.ID, "restart", br.ID); code == 0 {
+		t.Errorf("restarted a browser tab: %s", out)
+	}
+	// new --group with an ambiguous group name
+	_, _ = m.CreateGroup("dup", "", "")
+	_, _ = m.CreateGroup("dup", "", "")
+	if out, code := tabCmd(t, srv, me.ID, "group", "new", "x", "--group", "dup"); code == 0 {
+		t.Errorf("group new into an ambiguous group: %s", out)
+	}
+	// flattening: delete the inner group, what it held moves up
+	if out, code := tabCmd(t, srv, me.ID, "group", "delete", sec.ID); code != 0 {
+		t.Fatalf("delete: %s", out)
+	}
+}

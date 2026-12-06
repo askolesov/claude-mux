@@ -60,6 +60,9 @@ func NewHandler(m *Manager) http.Handler {
 func NewHookHandler(m *Manager, token string) http.Handler {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
+	// Route on the escaped path, so a tab or group named "org/repo" (sent as
+	// org%2Frepo) is one path segment; the parameter comes back unescaped.
+	r.UseRawPath, r.UnescapePathValues = true, true
 	r.Use(gin.Recovery())
 	r.POST("/hook/:token/:id", tokenOnly(token), func(c *gin.Context) {
 		var p HookPayload
