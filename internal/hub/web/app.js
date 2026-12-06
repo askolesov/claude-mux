@@ -2281,15 +2281,44 @@ function openMenu(at, target) {
   const r = menu.getBoundingClientRect();
   menu.style.left = Math.min(at.x, innerWidth - r.width - 8) + "px";
   menu.style.top = Math.min(at.y, innerHeight - r.height - 8) + "px";
-  menu.querySelector("button")?.focus();
+  // One item is lit at a time, and it is the one Enter runs: opened from the
+  // keyboard, the first; opened with the mouse, none until the mouse or the
+  // arrows pick one (the menu itself holds the focus then, so Enter does
+  // nothing). Lit is a class of ours, not :focus, whose idea of keyboard use
+  // differs between web views.
+  if (lastInputKey) lightItem(menu.querySelector("button"));
+  else lightItem(null);
 }
+// lastInputKey: the last input was a key, not the mouse.
+let lastInputKey = false;
+window.addEventListener("keydown", () => { lastInputKey = true; }, true);
+window.addEventListener("pointerdown", () => { lastInputKey = false; }, true);
+// lightItem lights b (focusing it) or, for null, no item (the menu keeps the
+// focus).
+function lightItem(b) {
+  const menu = $("menu");
+  menu.querySelectorAll("button.lit").forEach((x) => x.classList.remove("lit"));
+  if (b) {
+    b.classList.add("lit");
+    b.focus({ preventScroll: true });
+  } else menu.focus({ preventScroll: true });
+}
+// As in a native menu: the item under the mouse is lit, and leaving the
+// menu lights none.
+$("menu").addEventListener("mouseover", (e) => {
+  const b = e.target.closest("#menu button");
+  if (b && !b.classList.contains("lit")) lightItem(b);
+});
+$("menu").addEventListener("mouseleave", () => {
+  if ($("menu").classList.contains("open")) lightItem(null);
+});
 $("menu").addEventListener("keydown", (e) => {
   const items = [...$("menu").querySelectorAll("button")];
-  const i = items.indexOf(document.activeElement);
-  if (e.key === "ArrowDown") items[(i + 1) % items.length].focus();
-  else if (e.key === "ArrowUp") items[(i - 1 + items.length) % items.length].focus();
-  else if (e.key === "Home") items[0].focus();
-  else if (e.key === "End") items.at(-1).focus();
+  const i = items.findIndex((b) => b.classList.contains("lit"));
+  if (e.key === "ArrowDown") lightItem(items[(i + 1) % items.length]);
+  else if (e.key === "ArrowUp") lightItem(items[i < 0 ? items.length - 1 : (i - 1 + items.length) % items.length]);
+  else if (e.key === "Home") lightItem(items[0]);
+  else if (e.key === "End") lightItem(items.at(-1));
   else if (e.key === "Escape" || e.key === "Tab") { closeMenu(); menuFrom?.focus?.(); }
   else return;
   e.preventDefault();
