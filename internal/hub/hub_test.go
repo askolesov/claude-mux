@@ -131,8 +131,19 @@ func TestRename(t *testing.T) {
 	if err := h.Rename("devbox", "build-box"); !errors.Is(err, errNoEnv) {
 		t.Errorf("renamed by name: %v", err)
 	}
-	if err := h.Rename("d3v60x01", "build box"); err == nil {
-		t.Error("took a name with a space")
+	// A name follows a tab's rule: one line, not empty; and it fits the row.
+	for _, bad := range []string{"", "  ", "build\nbox", "build\rbox", strings.Repeat("ж", maxNameLen+1)} {
+		if err := h.Rename("d3v60x01", bad); err == nil {
+			t.Errorf("took the name %q", bad)
+		}
+	}
+	for _, good := range []string{"alex@devbox", "build box", "сборка 🚀", strings.Repeat("ж", maxNameLen)} {
+		if err := h.Rename("d3v60x01", good); err != nil {
+			t.Errorf("refused the name %q: %v", good, err)
+		}
+	}
+	if err := h.Rename("d3v60x01", "  padded  "); err != nil || h.env("d3v60x01").Config().Name != "padded" {
+		t.Errorf("a padded name: %v, %q", err, h.env("d3v60x01").Config().Name)
 	}
 	// A name is a label: another environment may have it too.
 	if err := h.Rename("d3v60x01", "local"); err != nil {
@@ -161,8 +172,12 @@ func TestAddGivesIDs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Without a name, the target is the name, as the Connect dialog says.
+	if err := h.Add("", KindSSH, "alex@devbox"); err != nil {
+		t.Fatal(err)
+	}
 	envs := h.st.get().Environments
-	if len(envs) != 3 || envs[1].ID == "" || envs[1].ID == envs[2].ID || envs[1].ID == localID {
+	if len(envs) != 4 || envs[1].ID == "" || envs[1].ID == envs[2].ID || envs[1].ID == localID || envs[3].Name != "alex@devbox" {
 		t.Errorf("saved %+v", envs)
 	}
 	for _, e := range envs[1:] {

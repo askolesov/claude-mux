@@ -147,7 +147,7 @@ func (m *Manager) setPlace(id, parent, key string) error {
 
 // CreateGroup makes a group in parent, after a child of it or at its end.
 func (m *Manager) CreateGroup(name, parent, after string) (Group, error) {
-	name, err := checkName(name)
+	name, err := CheckName(name)
 	if err != nil {
 		return Group{}, err
 	}
@@ -171,7 +171,7 @@ func (m *Manager) CreateGroup(name, parent, after string) (Group, error) {
 
 // RenameGroup gives a group a new name.
 func (m *Manager) RenameGroup(id, name string) error {
-	name, err := checkName(name)
+	name, err := CheckName(name)
 	if err != nil {
 		return err
 	}
