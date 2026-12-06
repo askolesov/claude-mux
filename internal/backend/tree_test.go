@@ -129,7 +129,7 @@ func TestCreateGroup(t *testing.T) {
 	}
 }
 
-// A group's name follows the same rule as a tab's (checkName).
+// A group's name follows the same rule as a tab's (CheckName).
 func TestGroupNames(t *testing.T) {
 	m := tree(t)
 	if _, err := m.CreateGroup("two\nlines", "", ""); err == nil {

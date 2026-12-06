@@ -163,7 +163,7 @@ func (m *Manager) Create(kind Kind, name, parent, after string, o Options) (*Ses
 	}
 	if strings.TrimSpace(name) == "" {
 		name = defaultName(kind, o)
-	} else if name, err = checkName(name); err != nil {
+	} else if name, err = CheckName(name); err != nil {
 		return nil, err
 	}
 	s := &Session{SavedTab: SavedTab{ID: newID(), Kind: kind, Name: name, Parent: parent, Cwd: o.Cwd, Args: o.Args, StartupMessage: o.StartupMessage, Shell: o.Shell, URL: o.URL}}

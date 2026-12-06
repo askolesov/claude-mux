@@ -334,8 +334,8 @@ func startPage(e *Env, target *url.URL) (*page, error) {
 			if slices.Contains(p.origins, r.In.Header.Get("Origin")) {
 				r.Out.Header.Set("Origin", target.Scheme+"://"+target.Host)
 			}
-			if ref := r.In.Header.Get("Referer"); strings.HasPrefix(ref, p.origin) {
-				r.Out.Header.Set("Referer", target.Scheme+"://"+target.Host+strings.TrimPrefix(ref, p.origin))
+			if rest, ok := cutOrigin(r.In.Header.Get("Referer"), p.origin); ok {
+				r.Out.Header.Set("Referer", target.Scheme+"://"+target.Host+rest)
 			}
 		},
 		Transport:      p.conns,
@@ -433,9 +433,8 @@ func (p *page) modify(res *http.Response) error {
 	h.Del("X-Frame-Options")
 	h.Del("Content-Security-Policy") // frame-ancestors, and it would block the agent
 	h.Del("Content-Security-Policy-Report-Only")
-	real := p.target.Scheme + "://" + p.target.Host
-	if loc := h.Get("Location"); strings.HasPrefix(loc, real) {
-		h.Set("Location", p.origin+strings.TrimPrefix(loc, real))
+	if rest, ok := cutOrigin(h.Get("Location"), p.target.Scheme+"://"+p.target.Host); ok {
+		h.Set("Location", p.origin+rest)
 	}
 	if cookies := h.Values("Set-Cookie"); len(cookies) > 0 {
 		h.Del("Set-Cookie")
@@ -456,6 +455,18 @@ func (p *page) modify(res *http.Response) error {
 	res.ContentLength = int64(len(body))
 	h.Set("Content-Length", strconv.Itoa(len(body)))
 	return nil
+}
+
+// cutOrigin is what follows origin in addr (a path, a query, a fragment, or
+// nothing), and whether addr is on origin at all: http://localhost:3000 is
+// not on http://localhost:300, nor https://example.com.cdn.net on
+// https://example.com.
+func cutOrigin(addr, origin string) (string, bool) {
+	rest, ok := strings.CutPrefix(addr, origin)
+	if !ok || (rest != "" && !strings.ContainsAny(rest[:1], "/?#")) {
+		return "", false
+	}
+	return rest, true
 }
 
 // hasBody says whether an answer has a body to add the agent to: not one

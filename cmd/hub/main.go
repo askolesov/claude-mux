@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/askolesov/claude-mux/internal/hub"
 	"github.com/askolesov/claude-mux/internal/lockfile"
 	"github.com/askolesov/claude-mux/internal/sysproc"
+	"github.com/gin-gonic/gin"
 )
 
 // version is the release tag, set by the release build; a release hub
@@ -273,15 +275,27 @@ func removePageFiles(dir string) {
 }
 
 // logToFile sends the hub's output, and its backends', to a file: a program
-// started from Finder or Explorer has nowhere else to put it.
+// started from Finder or Explorer has nowhere else to put it. Its fd 2 is
+// /dev/null, so the file also takes what doesn't go through os.Stderr: a
+// crash of the Go runtime, and gin's own (a handler's panic).
 func logToFile(path string) {
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	f, err := createLog(path)
 	if err != nil {
 		return
 	}
 	os.Stderr = f
 	log.SetOutput(f)
+	gin.DefaultWriter = f
+	gin.DefaultErrorWriter = f
+	_ = debug.SetCrashOutput(f, debug.CrashOptions{})
+}
+
+// createLog starts the log at path anew, keeping the previous start's as
+// path.1: when the hub crashed, that is the log that says why.
+func createLog(path string) (*os.File, error) {
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	_ = os.Rename(path, path+".1")
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 }
 
 // loginShellEnv takes the environment a login shell would have. Started from

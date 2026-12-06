@@ -10,9 +10,9 @@ import (
 // it back; after that, claude's name wins.
 const renameWait = 15 * time.Second
 
-// checkName is a tab's or a group's name as typed: trimmed, and an error
-// for one that is empty or more than one line.
-func checkName(name string) (string, error) {
+// CheckName is a tab's, a group's or an environment's name as typed:
+// trimmed, and an error for one that is empty or more than one line.
+func CheckName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || strings.ContainsAny(name, "\r\n") {
 		return "", errors.New("a name is one line, not empty")
@@ -25,7 +25,7 @@ func checkName(name string) (string, error) {
 // input line (a half-typed prompt there is lost), once claude is ready for
 // a prompt, and WatchNames reads the name back.
 func (m *Manager) Rename(id, name string) error {
-	name, err := checkName(name)
+	name, err := CheckName(name)
 	if err != nil {
 		return err
 	}

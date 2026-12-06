@@ -26,7 +26,7 @@ func TestCreateRejectsUnknownKind(t *testing.T) {
 	}
 }
 
-// A new tab's name follows the same rule as a renamed one's (checkName).
+// A new tab's name follows the same rule as a renamed one's (CheckName).
 func TestCreateChecksTheName(t *testing.T) {
 	m := newTestManager(t)
 	if _, err := m.Create(KindBrowser, "two\nlines", "", "", Options{URL: "example.com"}); err == nil {

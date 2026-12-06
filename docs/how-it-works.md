@@ -38,7 +38,7 @@ it opens the page in the browser instead.
 
 ```
 cmd/hub/              main, the window (webview), Mac menus, notifications, Dock badge
-cmd/backend/          main, and `claude-mux-backend hook`
+cmd/backend/          main, `claude-mux-backend hook` and `claude-mux-backend tab`
 internal/hub/         environments, connectors, backend install, routing, updater, hub.json
 internal/hub/web/     the page: index.html, style.css, app.js, page-agent.js, vendor/ (xterm.js, fonts)
 internal/backend/     tabs (Manager, Session), ptys, hooks, startup messages, the API
@@ -131,7 +131,7 @@ The hub's own API is `/hub/...`:
 | `POST /hub/update/check` | look for updates now |
 | `POST /hub/update/install` | `{version}`: restart on a release of the channel, newer or older, or a kept version, streaming its progress as JSON lines |
 | `POST /hub/update/seen` | What's new was shown, so no other window shows it |
-| `POST /hub/browse` | `{env, url}` (`env` the environment's id): the address a browser tab's frame shows, on the page proxy for that origin |
+| `POST /hub/browse` | `{env, url, fresh}` (`env` the environment's id): the address a browser tab's frame shows, on the page proxy for that origin; `fresh` (a hard reload) puts a new proxy in place of the origin's, which misses the browser's cache |
 | `POST /hub/pick-folder` | the system's folder picker on this machine, for the local New tab |
 | `POST /hub/open-log` | opens `hub.log` |
 
@@ -272,7 +272,7 @@ backend started from inside a claude session doesn't make its claudes take
 themselves for subagents; and a backend started from a claude-mux tab drops
 that tab's `CLAUDE_MUX_*`, so each tab gets only its own.
 
-Three loops keep the tabs current:
+Four loops keep the tabs current:
 
 - **Names**, every 5 s: `claude agents --json` lists the running claudes
   with their pids and names. A tab whose process has a new name takes it,
@@ -282,6 +282,8 @@ Three loops keep the tabs current:
 - **Startup**, every second: a tab still starting that has printed
   nothing for 2 s is waiting on a prompt claude shows before any hook runs
   (trusting the folder, logging in), so it is marked as needing you.
+- **Terminals**, every second: what each terminal tab's foreground runs,
+  and its folder ([Terminal tabs](#terminal-tabs-and-claude-typed-in-one)).
 
 claude itself is found on the PATH, then in `~/.local/bin` and
 `~/.claude/local`, where the official installer puts it and which a
@@ -444,10 +446,12 @@ sequenceDiagram
   origin, which the window can't look into: the agent posts the page's
   address, title and loading state to the window, does back, forward,
   reload and stop for it, and hands on claude-mux's keys (⌘K, ⌘R, ⌥N…)
-  pressed while the page has the focus. The window takes messages only
-  from its own frames, acts only on the keys on its list (`PAGE_KEYS`),
-  and only from the selected tab's frame while it has the focus. ⌘W
-  pressed in a page does nothing: click the sidebar first.
+  pressed while the page has the focus. Which keys is the window's list
+  (`PAGE_KEYS`), which it sends the agent in answer to its first message;
+  the page keeps every other key. The window takes messages only from its
+  own frames, acts only on the keys on that list, and only from the
+  selected tab's frame while it has the focus. ⌘W pressed in a page does
+  nothing: click the sidebar first.
 - The address line shows the real address, and only an address on the
   proxy's own origin counts: a page can't put another origin in the
   address line (or in Copy address and Open in default browser). Typing
@@ -488,8 +492,8 @@ drops:
    fork the transcript. Nothing starts meanwhile: not a tab restarting,
    not a new tab. A tab has exited when its process has, even if
    something it left running (`server & disown`, `setsid`) still holds
-   its terminal; a process that outlives even the kill is left behind
-   after 6 s more, so that the backend still exits.
+   its terminal; a process that outlives even the kill is left behind 6 s
+   after its hangup (3 s after the kill), so that the backend still exits.
 4. it exits. The tabs stay in `backend.json`.
 
 The next backend starts every tab again, with `--resume`. Restart in Tab
@@ -521,7 +525,8 @@ tab renames it. A rename from the page (`PUT /api/sessions/:id/name`)
 shows at once and is typed into the tab as `/rename <name>` once claude is
 ready for a prompt (`rename.go`). A terminal's and a browser tab's names
 are claude-mux's own. Groups and environments rename in the sidebar. A
-name is one line. An environment's name is only its label, and needn't be
+name is one line, an environment's at most 60 characters (`alex@devbox`
+is one). An environment's name is only its label, and needn't be
 unique: everything is keyed by its id, so renaming it leaves its tabs,
 terminals, folded groups and browser logins as they are.
 
@@ -773,7 +778,7 @@ Everything is in `~/.claude-mux/` (`-state` moves it). On this machine:
 |---|---|---|
 | `hub.json` | hub | `version`, `settings` (update check, `channel`, the global startup message, `page`), `environments` (`id`, `name`, `kind`, `target`) in sidebar order with `local` among them, `update` (last check, when each version was `installed`, the update What's new is `updated` from) |
 | `hub.lock` | hub | its pid, address and key (only you can read it), locked while it runs |
-| `hub.log` | hub | its output and its backends', when started from Finder or Explorer |
+| `hub.log` | hub | its output and its backends', crashes included, when started from Finder or Explorer; the previous start's is `hub.log.1` |
 | `cache/<version>/` | hub | downloaded backend builds |
 | `update/` | hub | an update being downloaded |
 | `versions/<version>/` | hub | the versions kept to go back to, each with `kept.json` |

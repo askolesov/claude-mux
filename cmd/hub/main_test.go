@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -180,5 +181,41 @@ func TestOpenInBrowser(t *testing.T) {
 	removePageFiles(dir)
 	if files, _ := os.ReadDir(dir); len(files) != 0 {
 		t.Errorf("left in the state directory: %v", files)
+	}
+}
+
+func TestCreateLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state", "hub.log")
+	for _, run := range []string{"first", "second", "third"} {
+		f, err := createLog(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.WriteString(run)
+		_ = f.Close()
+	}
+	for file, want := range map[string]string{path: "third", path + ".1": "second"} {
+		if b, _ := os.ReadFile(file); string(b) != want {
+			t.Errorf("%s has %q, want %q", filepath.Base(file), b, want)
+		}
+	}
+}
+
+// TestLogToFile crashes a copy of the test binary after logToFile and looks
+// for the crash in the log: the runtime writes it to fd 2, not os.Stderr.
+func TestLogToFile(t *testing.T) {
+	if path := os.Getenv("CLAUDE_MUX_TEST_LOG"); path != "" {
+		logToFile(path)
+		go panic("the hub crashed")
+		select {}
+	}
+	path := filepath.Join(t.TempDir(), "hub.log")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestLogToFile$")
+	cmd.Env = append(os.Environ(), "CLAUDE_MUX_TEST_LOG="+path)
+	if err := cmd.Run(); err == nil {
+		t.Fatal("the crash didn't end the process")
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "panic: the hub crashed") {
+		t.Errorf("the log has %q, not the crash", b)
 	}
 }

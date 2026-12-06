@@ -13,12 +13,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/askolesov/claude-mux/internal/backend"
 	"github.com/askolesov/claude-mux/internal/stream"
@@ -27,7 +27,9 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var validName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,40}$`)
+// maxNameLen is the most characters an environment's name has: more would
+// crowd its row in the sidebar.
+const maxNameLen = 60
 
 var errNoEnv = errors.New("no such environment")
 
@@ -237,9 +239,14 @@ func (h *Hub) Add(name string, kind Kind, target string) error {
 	return nil
 }
 
+// checkName is an environment's name, trimmed: one line, not empty, as a
+// tab's (backend.CheckName), and at most maxNameLen characters.
 func checkName(name string) error {
-	if !validName.MatchString(name) {
-		return errors.New("a name is up to 40 letters, digits, dots, dashes and underscores")
+	if _, err := backend.CheckName(name); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(name) > maxNameLen {
+		return fmt.Errorf("a name is at most %d characters", maxNameLen)
 	}
 	return nil
 }
