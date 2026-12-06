@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -60,11 +61,7 @@ func NewHookHandler(m *Manager, token string) http.Handler {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery())
-	r.POST("/hook/:token/:id", func(c *gin.Context) {
-		if c.Param("token") != token {
-			c.AbortWithStatus(http.StatusForbidden)
-			return
-		}
+	r.POST("/hook/:token/:id", tokenOnly(token), func(c *gin.Context) {
 		var p HookPayload
 		if !bind(c, &p) {
 			return
@@ -73,6 +70,17 @@ func NewHookHandler(m *Manager, token string) http.Handler {
 	})
 	cliRoutes(r, m, token)
 	return r
+}
+
+// tokenOnly refuses a request on the hook port whose :token isn't the
+// port's, comparing in constant time so that the time taken tells nothing
+// of the token.
+func tokenOnly(token string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if subtle.ConstantTimeCompare([]byte(c.Param("token")), []byte(token)) != 1 {
+			c.AbortWithStatus(http.StatusForbidden)
+		}
+	}
 }
 
 // bind reads the request's JSON body into v, or answers 400 and says so.

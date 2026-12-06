@@ -20,11 +20,7 @@ import (
 // cliRoutes adds the tab commands' API to the hook port, under
 // /cli/<token>/.
 func cliRoutes(r *gin.Engine, m *Manager, token string) {
-	g := r.Group("/cli/:token", func(c *gin.Context) {
-		if c.Param("token") != token {
-			c.AbortWithStatus(http.StatusForbidden)
-		}
-	})
+	g := r.Group("/cli/:token", tokenOnly(token))
 	g.GET("/tabs", func(c *gin.Context) { respond(c, m.Tree(), nil) })
 	g.POST("/tabs", func(c *gin.Context) {
 		var req struct {
