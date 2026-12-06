@@ -254,10 +254,13 @@ function noKey() {
   noKeyShown = true;
   say("This page has no key to claude-mux, or one from an earlier start. Open claude-mux again (its app, or claude-mux -headless -open): it opens the page with its key.");
 }
+// request calls the hub with its key. Neither it nor streamLines follows a
+// redirect: on this origin one would carry the method, the body and the key
+// to another environment's API (the hub turns a backend's into 502 too).
 async function request(method, url, body) {
   const headers = { "X-Claude-Mux-Key": hubKey };
   if (body) headers["Content-Type"] = "application/json";
-  const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined, redirect: "error" });
   let data = null;
   try { data = res.status === 204 ? null : await res.json(); } catch { /* not JSON: the status says it */ }
   if (!res.ok) {
@@ -276,7 +279,7 @@ const api = (env, method, path, body) => request(method, `/env/${encodeURICompon
 async function streamLines(url, onMsg, body) {
   const headers = { "X-Claude-Mux-Key": hubKey };
   if (body) headers["Content-Type"] = "application/json";
-  const res = await fetch(url, { method: "POST", headers, body: body ? JSON.stringify(body) : undefined });
+  const res = await fetch(url, { method: "POST", headers, body: body ? JSON.stringify(body) : undefined, redirect: "error" });
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || res.statusText);
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = "";

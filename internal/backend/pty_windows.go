@@ -57,6 +57,9 @@ func (p *ptyProc) Foreground() (int, bool)        { return 0, false }
 func (p *ptyProc) Resize(cols, rows uint16) error { return p.con.Resize(int(cols), int(rows)) }
 func (p *ptyProc) closeCon()                      { p.close.Do(func() { _ = p.con.Close() }) }
 
+// Close closes the pseudo console, which ends a Read; Wait has already.
+func (p *ptyProc) Close() { p.closeCon() }
+
 // Wait waits for the process to exit; the console is closed by then.
 func (p *ptyProc) Wait() error {
 	<-p.done

@@ -407,6 +407,13 @@ sequenceDiagram
   reload) work as on the real address. https addresses are fetched over
   TLS, checked as usual. A proxy that no tab is at any more stops after 10
   minutes without a request.
+- The backend resolves the site's name for the proxy's first connection
+  and says which IP it reached; every later connection of that proxy goes
+  to that IP, so a site can't point its name at an address inside the
+  environment once its page has loaded (DNS rebinding). A new proxy
+  resolves again. A name never leads to a link-local address
+  (`169.254.0.0/16`, `fe80::/10`, where a cloud keeps its metadata
+  service); typed as an IP, it opens.
 - The proxy sends the real `Host` (dev servers check it), refuses any
   other `Host` than its own address (DNS rebinding), drops
   `X-Frame-Options` and `Content-Security-Policy` (the tab is a frame,
@@ -471,7 +478,10 @@ drops:
 3. it waits until all have exited and only then lets go of its lock. A
    new claude resuming a conversation whose old process still runs would
    fork the transcript. Nothing starts meanwhile: not a tab restarting,
-   not a new tab.
+   not a new tab. A tab has exited when its process has, even if
+   something it left running (`server & disown`, `setsid`) still holds
+   its terminal; a process that outlives even the kill is left behind
+   after 6 s more, so that the backend still exits.
 4. it exits. The tabs stay in `backend.json`.
 
 The next backend starts every tab again, with `--resume`. Restart in Tab
@@ -805,7 +815,12 @@ Anything that reaches a backend can start processes as you, so:
   browser's cookies or an `Authorization` either: the browser sends the
   hub every cookie of 127.0.0.1, the page proxies' keys and the proxied
   sites' logins among them, and a backend in a container or on another
-  host could replay them.
+  host could replay them. Nor does it pass a backend's redirect to the
+  page (it answers 502), or its `Set-Cookie`, `Location`,
+  `Content-Location` or `Refresh`: the page's requests would follow a
+  redirect on the hub's origin with its key, into another environment,
+  and the browser would keep a cookie for 127.0.0.1. The page's own
+  requests to the hub don't follow redirects either.
 - the WebSockets (terminals and `/hub/ws`) keep gorilla's default origin
   check
 - the page has a Content Security Policy, and no page may frame it (see The page)

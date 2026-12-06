@@ -25,6 +25,10 @@ var shellStartup = 3 * time.Second
 // enterDelay is how long after typed text its Enter follows (typeLine).
 const enterDelay = 300 * time.Millisecond
 
+// outputDrain is how long an exited process's last output may take to
+// arrive before its terminal is closed.
+const outputDrain = 300 * time.Millisecond
+
 // scrollbackLimit caps the output kept for replay when a terminal connects.
 const scrollbackLimit = 1 << 20
 
@@ -147,7 +151,9 @@ func (s *Session) start(path string, args []string, env []string, onExit func())
 	s.mu.Unlock()
 	s.setStatus(StatusStarting)
 
+	read := make(chan struct{})
 	go func() {
+		defer close(read)
 		buf := make([]byte, 32*1024)
 		for {
 			n, err := proc.Read(buf)
@@ -155,10 +161,22 @@ func (s *Session) start(path string, args []string, env []string, onExit func())
 				s.broadcast(buf[:n])
 			}
 			if err != nil {
-				break
+				return
 			}
 		}
+	}()
+	// The process exiting is what ends the tab, not its output ending: on
+	// Linux the output doesn't end while anything else holds the terminal
+	// (a server started with & and disown, a setsid). The last output gets
+	// a moment to arrive, then the terminal closes, which ends the read.
+	go func() {
 		_ = proc.Wait()
+		select {
+		case <-read:
+		case <-time.After(outputDrain):
+		}
+		proc.Close()
+		<-read
 		s.mu.Lock()
 		s.proc = nil
 		s.mu.Unlock()

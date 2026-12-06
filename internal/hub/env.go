@@ -128,9 +128,33 @@ func newEnv(cfg EnvConfig, prepare func(context.Context, func(string)) ([]string
 		Transport: &http.Transport{
 			DialContext: func(context.Context, string, string) (net.Conn, error) { return e.open() },
 		},
-		FlushInterval: -1, // streamed answers (the installer's JSON lines) go out as they come
+		ModifyResponse: fromBackend,
+		FlushInterval:  -1, // streamed answers (the installer's JSON lines) go out as they come
 	}
 	return e
+}
+
+// errBackendRedirect is a backend's answer that would send the page
+// elsewhere.
+var errBackendRedirect = errors.New("a backend answered with a redirect")
+
+// fromBackend keeps a backend's answer from acting on the page's origin,
+// which is the hub's and every environment's. The page's fetches follow a
+// redirect on the same origin with the method, the body and the hub's key,
+// so a backend that answered 307 to /env/local/… would have the request run
+// in the local environment: a redirect answers 502 instead (the error
+// handler writes none of the backend's headers). And the browser would keep
+// a cookie it sets for 127.0.0.1 (a proxied site's login, say), so none goes
+// through, nor an address the browser would go on to. A backend in a
+// container or on another machine is only as trusted as that machine.
+func fromBackend(res *http.Response) error {
+	if res.StatusCode >= 300 && res.StatusCode < 400 {
+		return errBackendRedirect
+	}
+	for _, h := range []string{"Set-Cookie", "Set-Cookie2", "Location", "Content-Location", "Refresh"} {
+		res.Header.Del(h)
+	}
+	return nil
 }
 
 // Config is the environment as hub.json keeps it.

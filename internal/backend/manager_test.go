@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // newTestManager is a manager with no saved state, its tabs in dir.
@@ -94,5 +95,27 @@ func TestHasConversationFollowsClaudeConfigDir(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
 	if !hasConversation("in-config") || hasConversation("in-home") {
 		t.Error("with CLAUDE_CONFIG_DIR: want its transcripts only")
+	}
+}
+
+// Shutdown stops waiting on a tab that never finishes: the backend must
+// still exit and free its lock.
+func TestShutdownGivesUp(t *testing.T) {
+	shutdownGrace = 100 * time.Millisecond
+	t.Cleanup(func() { shutdownGrace = 6 * time.Second })
+	m := newTestManager(t)
+	s, err := m.Create(KindBrowser, "", "", "", Options{URL: "example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.starting = true // a Start that never ends
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() { m.Shutdown(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Shutdown still waiting after 5 s")
 	}
 }
