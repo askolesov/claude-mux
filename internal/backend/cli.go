@@ -114,6 +114,9 @@ func cliRoutes(r *gin.Engine, m *Manager, token string) {
 	})
 	g.POST("/tabs/:ref/restart", func(c *gin.Context) {
 		s, err := m.Find(c.Param("ref"))
+		if err == nil && !s.Kind.process() {
+			err = errors.New("a browser tab runs nothing here: change its address with `tab set --url`")
+		}
 		if err == nil {
 			err = m.Restart(s.ID)
 		}
@@ -220,19 +223,35 @@ func (m *Manager) FindGroup(ref string) (Group, error) {
 	return Group{}, fmt.Errorf("%d groups are named %q: use an id from `tab list`", len(found), ref)
 }
 
-// node is a tab or a group by reference (a tab first), as its id and parent.
+// node is a tab or a group by reference, as its id and parent: an id, or a
+// name that only one tab or group has (a tab and a group of one name is
+// ambiguous too).
 func (m *Manager) node(ref string) (id, parent string, err error) {
-	if s, err := m.Find(ref); err == nil {
+	if s, err := m.Get(ref); err == nil {
 		v := s.View()
 		return v.ID, v.Parent, nil
-	} else if !errors.Is(err, errNotFound) {
-		return "", "", err
 	}
-	g, err := m.FindGroup(ref)
-	if err != nil {
-		return "", "", fmt.Errorf("%w: no tab or group %q", errNotFound, ref)
+	for _, g := range m.Groups() {
+		if g.ID == ref {
+			return g.ID, g.Parent, nil
+		}
 	}
-	return g.ID, g.Parent, nil
+	s, tabErr := m.Find(ref)
+	g, groupErr := m.FindGroup(ref)
+	switch {
+	case tabErr == nil && groupErr == nil:
+		return "", "", fmt.Errorf("a tab and a group are named %q: use an id from `tab list`", ref)
+	case tabErr == nil:
+		v := s.View()
+		return v.ID, v.Parent, nil
+	case groupErr == nil:
+		return g.ID, g.Parent, nil
+	case !errors.Is(tabErr, errNotFound):
+		return "", "", tabErr
+	case !errors.Is(groupErr, errNotFound):
+		return "", "", groupErr
+	}
+	return "", "", fmt.Errorf("%w: no tab or group %q", errNotFound, ref)
 }
 
 // MoveRef moves a tab or a group, by reference: into a group (at its end,
@@ -250,7 +269,7 @@ func (m *Manager) MoveRef(ref, group string, top bool, before, after string) err
 		return err
 	}
 	var parent, beforeID, afterID string
-	nearParent, haveNear := "", false
+	nearRef, nearParent, haveNear := "", "", false
 	for _, r := range []struct {
 		ref string
 		dst *string
@@ -262,7 +281,10 @@ func (m *Manager) MoveRef(ref, group string, top bool, before, after string) err
 		if err != nil {
 			return err
 		}
-		*r.dst, nearParent, haveNear = nid, np, true
+		if nid == id {
+			return fmt.Errorf("can't place %q relative to itself", ref)
+		}
+		*r.dst, nearRef, nearParent, haveNear = nid, r.ref, np, true
 	}
 	switch {
 	case top:
@@ -277,6 +299,9 @@ func (m *Manager) MoveRef(ref, group string, top bool, before, after string) err
 		parent = nearParent
 	default:
 		return errors.New("where to? give --group, --top, --before or --after")
+	}
+	if haveNear && nearParent != parent {
+		return fmt.Errorf("%q isn't in that group: give --before/--after a tab or group inside it", nearRef)
 	}
 	return m.Move(id, parent, beforeID, afterID)
 }
@@ -344,12 +369,11 @@ func (m *Manager) placeFor(group string, top bool, near string) (parent, after s
 	case top:
 		return "", "", nil
 	case group != "":
-		for _, g := range m.Groups() {
-			if g.ID == group || g.Name == group {
-				return g.ID, "", nil
-			}
+		g, err := m.FindGroup(group)
+		if err != nil {
+			return "", "", err
 		}
-		return "", "", fmt.Errorf("%w: no group %q", errNotFound, group)
+		return g.ID, "", nil
 	case near != "":
 		if s, err := m.Get(near); err == nil {
 			v := s.View()

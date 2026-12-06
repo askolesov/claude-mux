@@ -23,7 +23,10 @@ in). Run it with the Bash tool, quoting the variable.
   restarts); `tab group delete` removes a group and lifts what it held one
   level up — the way to flatten nested groups.
 - `tab set TAB --message "/some-skill"` makes a Claude tab send that prompt
-  whenever its claude starts again (after `tab restart`, an update or a
-  reboot); `--no-message` switches it off.
+  when its claude starts again and continues its conversation (after
+  `tab restart`, an update or a reboot; a tab with no conversation yet starts
+  without it); `--no-message` switches it off, `--message-on` back on.
+- `tab restart self` ends this session's current turn; it comes back with
+  its startup message, if it has one. Browser tabs can't be restarted.
 - Close a tab only when the user asked for it, or it is one you opened for
   a finished job; never close this tab (self) unless asked.

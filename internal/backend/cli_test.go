@@ -248,3 +248,62 @@ func TestTabSetAndRestart(t *testing.T) {
 	}
 	waitFor(t, "w running again", w.running)
 }
+
+func TestTabMoveEdges(t *testing.T) {
+	shellOverride = "/bin/sh"
+	t.Cleanup(func() { shellOverride = "" })
+	m := newTestManager(t)
+	srv := httptest.NewServer(NewHookHandler(m, "tok"))
+	defer srv.Close()
+	me, _ := m.Create(KindTerminal, "me", "", "", Options{})
+	bots, _ := m.CreateGroup("bots", "", "")
+	sec, _ := m.CreateGroup("secretary", bots.ID, "")
+	tab, _ := m.Create(KindTerminal, "secretary", sec.ID, "", Options{})
+	br, _ := m.Create(KindBrowser, "page", "", "", Options{URL: "http://localhost:1"})
+
+	// a tab and a group share a name: refused, by id it works
+	if out, code := tabCmd(t, srv, me.ID, "move", "secretary", "--top"); code == 0 || !strings.Contains(out, "id") {
+		t.Errorf("ambiguous tab/group name moved: %d %s", code, out)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "move", tab.ID, "--group", "bots"); code != 0 || tab.View().Parent != bots.ID {
+		t.Fatalf("move by id: %s", out)
+	}
+	// a group into its own descendant
+	if out, code := tabCmd(t, srv, me.ID, "move", "bots", "--group", sec.ID); code == 0 {
+		t.Errorf("group moved into itself: %s", out)
+	}
+	// relative to itself, and an anchor outside --group: clear errors naming the ref
+	if out, code := tabCmd(t, srv, me.ID, "move", "me", "--before", "me"); code == 0 || !strings.Contains(out, "itself") {
+		t.Errorf("before itself: %d %s", code, out)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "move", "me", "--group", sec.ID, "--after", "page"); code == 0 || !strings.Contains(out, `"page"`) {
+		t.Errorf("anchor outside the group: %d %s", code, out)
+	}
+	// names with a slash
+	if out, code := tabCmd(t, srv, me.ID, "group", "new", "org/repo", "--top"); code != 0 {
+		t.Fatalf("group new with slash: %s", out)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "group", "rename", "org/repo", "repo"); code != 0 {
+		t.Errorf("group rename with slash: %s", out)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "rename", "page", "a/b"); code != 0 {
+		t.Fatalf("rename to slash: %s", out)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "move", "a/b", "--group", "bots"); code != 0 || br.View().Parent != bots.ID {
+		t.Errorf("move a tab named with a slash: %s", out)
+	}
+	// restart of a browser tab is refused
+	if out, code := tabCmd(t, srv, me.ID, "restart", br.ID); code == 0 {
+		t.Errorf("restarted a browser tab: %s", out)
+	}
+	// new --group with an ambiguous group name
+	_, _ = m.CreateGroup("dup", "", "")
+	_, _ = m.CreateGroup("dup", "", "")
+	if out, code := tabCmd(t, srv, me.ID, "group", "new", "x", "--group", "dup"); code == 0 {
+		t.Errorf("group new into an ambiguous group: %s", out)
+	}
+	// flattening: delete the inner group, what it held moves up
+	if out, code := tabCmd(t, srv, me.ID, "group", "delete", sec.ID); code != 0 {
+		t.Fatalf("delete: %s", out)
+	}
+}
