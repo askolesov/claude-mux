@@ -2,7 +2,6 @@ const $ = (id) => document.getElementById(id);
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* storage blocked: nothing is kept */ } },
-  remove(k) { try { localStorage.removeItem(k); } catch { /* storage blocked */ } },
 };
 const isMac = /Mac/.test(navigator.platform);
 const MOD = isMac ? "⌘" : "Ctrl+";

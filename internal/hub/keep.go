@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -121,16 +122,22 @@ func (u *updater) kept() []Kept {
 }
 
 // prune keeps the keepCount most recently installed versions but running,
-// the one about to run, which needs no copy.
+// the one about to run, which needs no copy. When each was installed is
+// kept for those and running only.
 func (u *updater) prune(running string) {
+	keep := map[string]bool{running: true}
 	n := 0
 	for _, k := range u.keptAll() {
 		if k.Version != running && n < keepCount {
 			n++
+			keep[k.Version] = true
 			continue
 		}
 		_ = os.RemoveAll(filepath.Join(u.keepDir, k.Version))
 	}
+	u.st.change(func(h *hubState) {
+		maps.DeleteFunc(h.Update.Installed, func(v string, _ time.Time) bool { return !keep[v] })
+	})
 }
 
 // putBack puts the kept build in dir where the running hub is, returning

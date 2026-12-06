@@ -25,7 +25,6 @@ const releasesURL = "https://api.github.com/repos/askolesov/claude-mux/releases?
 // UpdateView is what the page sees of updates.
 type UpdateView struct {
 	Dev       bool      `json:"dev"`     // a development build, which doesn't update
-	Current   string    `json:"current"` // this version
 	Channel   Channel   `json:"channel"` // stable or rc (channels.go)
 	LastCheck time.Time `json:"lastCheck,omitzero"`
 	Latest    string    `json:"latest,omitempty"` // the newest release on the channel, when newer than this one
@@ -92,7 +91,7 @@ func (u *updater) View() UpdateView {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	ch := channelOf(kept.Settings)
-	v := UpdateView{Dev: u.dev(), Current: u.current, Channel: ch, LastCheck: kept.Update.LastCheck,
+	v := UpdateView{Dev: u.dev(), Channel: ch, LastCheck: kept.Update.LastCheck,
 		Error: u.err, Step: u.step, Updating: u.updating, Kept: keptVersions, WhatsNew: notesFor(u.current),
 		Releases: []ReleaseView{}, Listed: u.listed}
 	if !v.Dev {

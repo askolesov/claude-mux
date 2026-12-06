@@ -95,8 +95,6 @@ accent outline. Files in [`assets/icon/svg/`](../../assets/icon/svg/):
 
 - `icon.svg`: the app icon (`.app`, `.exe`, release page), dark tile. Used
   in both themes, so the app looks the same everywhere.
-- `icon-light.svg`: light tile, for places that need one (light docs,
-  README badges).
 - `icon-small.svg`: 16–24 px (favicon, sidebar mark, window title): two
   layers and heavier strokes so it stays readable.
 
