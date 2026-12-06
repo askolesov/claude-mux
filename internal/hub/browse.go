@@ -472,7 +472,15 @@ func hasBody(res *http.Response) bool {
 func withAgent(body []byte) []byte {
 	tag := []byte(`<script src="` + agentPath + `"></script>`)
 	insert := func(at int) []byte { return append(append(append([]byte{}, body[:at]...), tag...), body[at:]...) }
-	lower := bytes.ToLower(body)
+	// ASCII only: bytes.ToLower changes the length of non-UTF-8 text
+	// (windows-1251 pages), and the offsets below go back into body.
+	lower := make([]byte, len(body))
+	for i, c := range body {
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		lower[i] = c
+	}
 	// Only before the page's first script: "<head" inside one (a "<header"
 	// in a template) would put the agent's </script> in it and end it there.
 	if s := bytes.Index(lower, []byte("<script")); s >= 0 {
@@ -484,7 +492,7 @@ func withAgent(body []byte) []byte {
 			break
 		}
 		i += k + len("<head")
-		if i < len(lower) && (lower[i] == '>' || lower[i] == ' ' || lower[i] == '\t' || lower[i] == '\n' || lower[i] == '\r') {
+		if i < len(lower) && bytes.IndexByte([]byte("> \t\n\r\f/"), lower[i]) >= 0 {
 			if j := bytes.IndexByte(lower[i:], '>'); j >= 0 {
 				return insert(i + j + 1)
 			}
@@ -492,7 +500,7 @@ func withAgent(body []byte) []byte {
 	}
 	// No head tag (it is optional): after the doctype, or the page would
 	// fall into quirks mode.
-	if t := bytes.TrimLeft(lower, " \t\r\n"); bytes.HasPrefix(t, []byte("<!doctype")) {
+	if t := bytes.TrimLeft(bytes.TrimPrefix(lower, []byte("\xef\xbb\xbf")), " \t\r\n\f"); bytes.HasPrefix(t, []byte("<!doctype")) {
 		if j := bytes.IndexByte(t, '>'); j >= 0 {
 			return insert(len(lower) - len(t) + j + 1)
 		}

@@ -245,7 +245,10 @@ func TestWithAgentPlacement(t *testing.T) {
 		"<HEAD lang=en>x":                                    "<HEAD lang=en>" + tag + "x",
 		"<!doctype html><html><p>x":                          "<!doctype html>" + tag + "<html><p>x",
 		"<!doctype html><script>`<header class=a>`</script>": "<!doctype html>" + tag + "<script>`<header class=a>`</script>",
-		"<header>x": tag + "<header>x",
+		"<header>x":                       tag + "<header>x",
+		"<html><head/><title>x</title>":   "<html><head/>" + tag + "<title>x</title>",
+		"\xef\xbb\xbf<!DOCTYPE html><p>x": "\xef\xbb\xbf<!DOCTYPE html>" + tag + "<p>x",
+		"<!-- \xc3\xc0 --><head>x":        "<!-- \xc3\xc0 --><head>" + tag + "x",
 	} {
 		if got := string(withAgent([]byte(in))); got != want {
 			t.Errorf("%q: got %q", in, got)
