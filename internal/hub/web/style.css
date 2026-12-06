@@ -239,9 +239,9 @@ body:not(.term-scrollbar) .term .xterm-viewport { scrollbar-width: none; }
 .menu.plus { width: 200px; }
 #newTab.pressed { background: var(--sel); color: var(--text); }
 .menu button kbd { font: 11px Inter, system-ui, sans-serif; color: var(--muted); }
-.menu button:hover, .menu button:focus-visible { background: var(--sel); }
-/* The arrows took over from the mouse: only their item is lit. */
-.menu:has(button:focus-visible) button:hover:not(:focus-visible) { background: none; }
+/* One lit item, the one Enter runs (lightItem in app.js); focus draws nothing. */
+.menu button.lit { background: var(--sel); }
+.menu button:focus, .menu:focus { outline: none; }
 .menu button.danger { color: var(--danger); }
 .menu hr { border: 0; height: 1px; background: var(--line); margin: 4px 6px; }
 
