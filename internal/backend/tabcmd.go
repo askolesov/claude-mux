@@ -28,11 +28,26 @@ const tabUsage = `claude-mux-backend tab: the tabs of this environment, from ins
       [--url URL]                         browser: the address (from this environment)
   tab close TAB                           close a tab (its process ends)
   tab rename TAB NAME                     rename a tab (a Claude tab's via /rename)
+  tab move TAB|GROUP [--group GROUP | --top] [--before REF | --after REF]
+                                          move a tab or a group: into a group (its end,
+                                          or before/after one of its children), to the
+                                          top level, or next to another tab or group
+  tab set TAB [--message TEXT | --no-message | --message-on]
+      [--args "ARGS"] [--cwd DIR] [--shell COMMAND] [--url URL]
+                                          change a tab's settings, as Tab settings does:
+                                          its startup message (sent when its claude
+                                          starts), claude's arguments, its directory,
+                                          a terminal's command, a browser tab's address
+  tab restart TAB                         restart what runs in a tab (or start it)
   tab send TAB TEXT [--no-enter]          type TEXT into a tab, then Enter
   tab screen TAB [--lines N]              the last N lines a tab printed (default 40)
+  tab group new NAME [--group GROUP | --top]   a group, next to this tab or in GROUP
+  tab group rename GROUP NAME             rename a group
+  tab group delete GROUP                  remove a group; what it held moves up, no tab closes
 
 TAB is an id from tab list, a tab's name when only one tab has it, or
-"self". Only tabs of this environment; run it from a claude-mux tab.
+"self"; GROUP likewise a group's id or unique name, and REF a tab or a
+group. Only tabs of this environment; run it from a claude-mux tab.
 `
 
 // Tab runs `claude-mux-backend tab …`: it talks to the backend of the tab
@@ -163,6 +178,53 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 		}
 		text := strings.Join(pos[1:], " ")
 		return c.call(http.MethodPost, "/tabs/"+url.PathEscape(c.ref(pos[0]))+"/send", map[string]any{"text": text, "enter": !*noEnter}, nil)
+	case "move":
+		fs := flag.NewFlagSet("tab move", flag.ContinueOnError)
+		group := fs.String("group", "", "into this group")
+		top := fs.Bool("top", false, "to the top level")
+		before := fs.String("before", "", "before this tab or group")
+		after := fs.String("after", "", "after this tab or group")
+		pos, err := parseArgs(fs, rest)
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 {
+			return errors.New("usage: tab move TAB|GROUP [--group GROUP | --top] [--before REF | --after REF]")
+		}
+		body := map[string]any{"group": *group, "top": *top, "before": c.ref2(*before), "after": c.ref2(*after)}
+		return c.call(http.MethodPut, "/tabs/"+url.PathEscape(c.ref(pos[0]))+"/place", body, nil)
+	case "set":
+		fs := flag.NewFlagSet("tab set", flag.ContinueOnError)
+		var p SettingsPatch
+		fs.Func("message", "the startup message (switches it on)", func(v string) error { p.Message = &v; return nil })
+		noMsg := fs.Bool("no-message", false, "switch the startup message off, keeping its text")
+		msgOn := fs.Bool("message-on", false, "switch the startup message on")
+		fs.Func("args", "claude's arguments", func(v string) error { p.Args = &v; return nil })
+		fs.Func("cwd", "its directory", func(v string) error { p.Cwd = &v; return nil })
+		fs.Func("shell", "a terminal's command", func(v string) error { p.Shell = &v; return nil })
+		fs.Func("url", "a browser tab's address", func(v string) error { p.URL = &v; return nil })
+		pos, err := parseArgs(fs, rest)
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 {
+			return errors.New("usage: tab set TAB [--message TEXT | --no-message | --message-on] [--args ARGS] [--cwd DIR] [--shell CMD] [--url URL]")
+		}
+		if (*noMsg && *msgOn) || (p.Message != nil && (*noMsg || *msgOn)) {
+			return errors.New("give one of --message, --no-message, --message-on")
+		}
+		if *noMsg || *msgOn {
+			on := *msgOn
+			p.MessageOn = &on
+		}
+		return c.call(http.MethodPut, "/tabs/"+url.PathEscape(c.ref(pos[0]))+"/settings", p, nil)
+	case "restart":
+		if len(rest) != 1 {
+			return errors.New("usage: tab restart TAB")
+		}
+		return c.call(http.MethodPost, "/tabs/"+url.PathEscape(c.ref(rest[0]))+"/restart", nil, nil)
+	case "group":
+		return c.group(rest, out)
 	case "screen":
 		fs := flag.NewFlagSet("tab screen", flag.ContinueOnError)
 		lines := fs.Int("lines", 40, "how many lines")
@@ -185,6 +247,53 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 		return err
 	}
 	return fmt.Errorf("no command %q; see `tab --help`", cmd)
+}
+
+// ref2 is ref for an optional reference: "" stays "".
+func (c *tabClient) ref2(r string) string {
+	if r == "" {
+		return ""
+	}
+	return c.ref(r)
+}
+
+// group runs `tab group new|rename|delete`.
+func (c *tabClient) group(args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: tab group new|rename|delete …")
+	}
+	cmd, rest := args[0], args[1:]
+	switch cmd {
+	case "new":
+		fs := flag.NewFlagSet("tab group new", flag.ContinueOnError)
+		group := fs.String("group", "", "in this group, at its end")
+		top := fs.Bool("top", false, "at the top level")
+		pos, err := parseArgs(fs, rest)
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 {
+			return errors.New("usage: tab group new NAME [--group GROUP | --top]")
+		}
+		var g Group
+		body := map[string]any{"name": pos[0], "group": *group, "top": *top, "near": c.self}
+		if err := c.call(http.MethodPost, "/groups", body, &g); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(out, "%s\t%s\n", g.ID, g.Name)
+		return nil
+	case "rename":
+		if len(rest) != 2 {
+			return errors.New("usage: tab group rename GROUP NAME")
+		}
+		return c.call(http.MethodPut, "/groups/"+url.PathEscape(rest[0])+"/name", map[string]any{"name": rest[1]}, nil)
+	case "delete", "rm":
+		if len(rest) != 1 {
+			return errors.New("usage: tab group delete GROUP")
+		}
+		return c.call(http.MethodDelete, "/groups/"+url.PathEscape(rest[0]), nil, nil)
+	}
+	return fmt.Errorf("no command \"group %s\"; see `tab --help`", cmd)
 }
 
 // parseArgs parses fs's flags wherever they are among args, before or

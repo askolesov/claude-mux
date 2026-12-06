@@ -364,9 +364,17 @@ effort:
 `claude-mux-backend tab …` (`tabcmd.go`) manages the tabs of the
 environment it runs in: `list`, `new` (Claude, terminal or browser; next to
 the tab it runs in unless `--group` or `--top`), `close`, `rename`, `send`
-(types text, then Enter on its own) and `screen` (the last lines the tab
-printed, escapes taken out). A tab is named by its id, by its name when
-only one tab has it, or `self`; flags may come before or after it.
+(types text, then Enter on its own), `screen` (the last lines the tab
+printed, escapes taken out), `move` (a tab or a group: into a group, to the
+top level, before or after another node — what dragging does), `set` (what
+Tab settings saves, as a patch: the startup message on, off or new, Claude's
+arguments, the directory, a terminal's command, a browser tab's address;
+a setting the kind doesn't take is refused), `restart`, and `group
+new|rename|delete` (deleting a group moves what it held up; no tab closes).
+A tab is named by its id, by its name when only one tab has it, or `self`;
+a group by its id or unique name; flags may come before or after it. The
+settings that are the hub's (the global startup message, Settings) stay in
+the page: a tab command reaches only its own environment.
 
 - It reaches its own backend through the hook port: every tab's
   environment has `CLAUDE_MUX_HOOK` (loopback, the token that is new on

@@ -89,6 +89,74 @@ func cliRoutes(r *gin.Engine, m *Manager, token string) {
 		}
 		respond(c, nil, err)
 	})
+	g.PUT("/tabs/:ref/place", func(c *gin.Context) {
+		var req struct {
+			Group  string `json:"group"`
+			Top    bool   `json:"top"`
+			Before string `json:"before"`
+			After  string `json:"after"`
+		}
+		if !bind(c, &req) {
+			return
+		}
+		respond(c, nil, m.MoveRef(c.Param("ref"), req.Group, req.Top, req.Before, req.After))
+	})
+	g.PUT("/tabs/:ref/settings", func(c *gin.Context) {
+		var req SettingsPatch
+		if !bind(c, &req) {
+			return
+		}
+		s, err := m.Find(c.Param("ref"))
+		if err == nil {
+			err = m.Patch(s.ID, req)
+		}
+		respond(c, nil, err)
+	})
+	g.POST("/tabs/:ref/restart", func(c *gin.Context) {
+		s, err := m.Find(c.Param("ref"))
+		if err == nil {
+			err = m.Restart(s.ID)
+		}
+		respond(c, nil, err)
+	})
+	g.POST("/groups", func(c *gin.Context) {
+		var req struct {
+			Name  string `json:"name"`
+			Group string `json:"group"`
+			Top   bool   `json:"top"`
+			Near  string `json:"near"`
+		}
+		if !bind(c, &req) {
+			return
+		}
+		parent, after, err := m.placeFor(req.Group, req.Top, req.Near)
+		if err != nil {
+			respond(c, nil, err)
+			return
+		}
+		grp, err := m.CreateGroup(req.Name, parent, after)
+		respond(c, grp, err)
+	})
+	g.PUT("/groups/:ref/name", func(c *gin.Context) {
+		var req struct {
+			Name string `json:"name" binding:"required"`
+		}
+		if !bind(c, &req) {
+			return
+		}
+		grp, err := m.FindGroup(c.Param("ref"))
+		if err == nil {
+			err = m.RenameGroup(grp.ID, req.Name)
+		}
+		respond(c, nil, err)
+	})
+	g.DELETE("/groups/:ref", func(c *gin.Context) {
+		grp, err := m.FindGroup(c.Param("ref"))
+		if err == nil {
+			err = m.DeleteGroup(grp.ID)
+		}
+		respond(c, nil, err)
+	})
 	g.GET("/tabs/:ref/screen", func(c *gin.Context) {
 		s, err := m.Find(c.Param("ref"))
 		if err != nil {
@@ -129,6 +197,144 @@ func (m *Manager) Find(ref string) (*Session, error) {
 		return found[0], nil
 	}
 	return nil, fmt.Errorf("%d tabs are named %q: use an id from `tab list`", len(found), ref)
+}
+
+// FindGroup is a group by its id, or by its name when exactly one group has
+// it.
+func (m *Manager) FindGroup(ref string) (Group, error) {
+	var found []Group
+	for _, g := range m.Groups() {
+		if g.ID == ref {
+			return g, nil
+		}
+		if g.Name == ref {
+			found = append(found, g)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return Group{}, fmt.Errorf("%w: no group %q", errNotFound, ref)
+	case 1:
+		return found[0], nil
+	}
+	return Group{}, fmt.Errorf("%d groups are named %q: use an id from `tab list`", len(found), ref)
+}
+
+// node is a tab or a group by reference (a tab first), as its id and parent.
+func (m *Manager) node(ref string) (id, parent string, err error) {
+	if s, err := m.Find(ref); err == nil {
+		v := s.View()
+		return v.ID, v.Parent, nil
+	} else if !errors.Is(err, errNotFound) {
+		return "", "", err
+	}
+	g, err := m.FindGroup(ref)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: no tab or group %q", errNotFound, ref)
+	}
+	return g.ID, g.Parent, nil
+}
+
+// MoveRef moves a tab or a group, by reference: into a group (at its end,
+// or before / after one of its children), to the top level, or next to
+// another tab or group, in that one's group.
+func (m *Manager) MoveRef(ref, group string, top bool, before, after string) error {
+	if before != "" && after != "" {
+		return errors.New("give --before or --after, not both")
+	}
+	if group != "" && top {
+		return errors.New("give --group or --top, not both")
+	}
+	id, _, err := m.node(ref)
+	if err != nil {
+		return err
+	}
+	var parent, beforeID, afterID string
+	nearParent, haveNear := "", false
+	for _, r := range []struct {
+		ref string
+		dst *string
+	}{{before, &beforeID}, {after, &afterID}} {
+		if r.ref == "" {
+			continue
+		}
+		nid, np, err := m.node(r.ref)
+		if err != nil {
+			return err
+		}
+		*r.dst, nearParent, haveNear = nid, np, true
+	}
+	switch {
+	case top:
+		parent = ""
+	case group != "":
+		g, err := m.FindGroup(group)
+		if err != nil {
+			return err
+		}
+		parent = g.ID
+	case haveNear:
+		parent = nearParent
+	default:
+		return errors.New("where to? give --group, --top, --before or --after")
+	}
+	return m.Move(id, parent, beforeID, afterID)
+}
+
+// SettingsPatch is what `tab set` changes; a nil field stays as it is.
+type SettingsPatch struct {
+	Cwd       *string `json:"cwd"`
+	Args      *string `json:"args"`
+	Message   *string `json:"message"`   // the startup message's text (and switches it on)
+	MessageOn *bool   `json:"messageOn"` // switches the startup message on or off, keeping its text
+	Shell     *string `json:"shell"`
+	URL       *string `json:"url"`
+}
+
+// Patch changes some of a tab's settings, as Tab settings would save them.
+func (m *Manager) Patch(id string, p SettingsPatch) error {
+	s, err := m.Get(id)
+	if err != nil {
+		return err
+	}
+	v := s.View()
+	for _, f := range []struct {
+		given bool
+		ok    bool
+		what  string
+	}{
+		{p.Message != nil || p.MessageOn != nil || p.Args != nil, v.Kind == KindClaude, "a startup message and arguments are for Claude tabs"},
+		{p.Shell != nil, v.Kind == KindTerminal, "a command is for terminal tabs"},
+		{p.URL != nil, v.Kind == KindBrowser, "an address is for browser tabs"},
+		{p.Cwd != nil, v.Kind != KindBrowser, "a browser tab has no directory"},
+	} {
+		if f.given && !f.ok {
+			return errors.New(f.what)
+		}
+	}
+	o := Options{Cwd: v.Cwd, Args: v.Args, StartupMessage: v.StartupMessage, Shell: v.Shell, URL: v.URL}
+	changed := false
+	set := func(dst *string, src *string) {
+		if src != nil {
+			*dst, changed = *src, true
+		}
+	}
+	set(&o.Cwd, p.Cwd)
+	set(&o.Shell, p.Shell)
+	set(&o.URL, p.URL)
+	if p.Args != nil {
+		o.Args, changed = strings.Fields(*p.Args), true
+	}
+	if p.Message != nil {
+		o.StartupMessage, changed = StartupMessage{Enabled: strings.TrimSpace(*p.Message) != "", Message: *p.Message}, true
+	}
+	if p.MessageOn != nil {
+		o.StartupMessage.Enabled, changed = *p.MessageOn, true
+	}
+	if !changed {
+		return errors.New("nothing to set")
+	}
+	return m.Configure(id, o)
 }
 
 // placeFor is where a new tab goes: in a group (by id or name) at its end,

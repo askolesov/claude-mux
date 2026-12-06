@@ -1,6 +1,6 @@
 ---
 name: tabs
-description: Use when the user asks to open, close, rename or list tabs in claude-mux (the window this session runs in), to start another Claude, terminal or browser tab, to run something in a new terminal tab, to open a page in a browser tab, or to send a prompt to another tab and read what it printed. Only tabs of this environment.
+description: Use when the user asks to open, close, rename, move, restart or list tabs in claude-mux (the window this session runs in), to make, rename or remove groups or flatten them, to set or switch off a tab's startup message or change its settings (arguments, directory, command, address), to start another Claude, terminal or browser tab, to run something in a new terminal tab, to open a page in a browser tab, or to send a prompt to another tab and read what it printed. Only tabs of this environment.
 ---
 
 # claude-mux tabs
@@ -19,5 +19,11 @@ in). Run it with the Bash tool, quoting the variable.
 - To give another Claude tab work: `tab send TAB "the prompt"`, then
   `tab screen TAB` (or its status in `tab list`: working, ready, needs-you)
   to follow it. Don't busy-wait: check again after a while.
+- To reorganise: `tab move` places a tab or a whole group (no process
+  restarts); `tab group delete` removes a group and lifts what it held one
+  level up — the way to flatten nested groups.
+- `tab set TAB --message "/some-skill"` makes a Claude tab send that prompt
+  whenever its claude starts again (after `tab restart`, an update or a
+  reboot); `--no-message` switches it off.
 - Close a tab only when the user asked for it, or it is one you opened for
   a finished job; never close this tab (self) unless asked.
