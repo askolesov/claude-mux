@@ -102,8 +102,9 @@ back.
   - **Browser tab**: a name and an address, opened **from the tab's
     environment**: in an SSH or Docker environment `localhost` is that
     machine's, so a dev server there needs no port forwarding. Back
-    (⌘[), forward (⌘]), reload (⌘R), the address and Open in your
-    default browser are on the line above the page.
+    (⌘[), forward (⌘]), reload (⌘R; with Shift, a hard reload that skips
+    the browser's cache), the address and Open in your default browser
+    are on the line above the page.
 - **claude typed in a terminal tab** makes the tab Claude's while it runs:
   its glyph and states, working while claude prints and ready when it is
   quiet. The terminal runs your `$SHELL` untouched; it only carries the
@@ -145,8 +146,8 @@ back.
   own name for the session comes back to the tab.
 - **Right-click** any row for what it can do. A tab: Tab settings, Rename,
   Duplicate, Move to…, then Restart (Restart shell; for a browser tab
-  Reload, Copy address, Open in default browser), Close. A group: the New
-  items, Rename, Collapse, Delete. An environment: the New items,
+  Reload, Hard reload, Copy address, Open in default browser), Close. A
+  group: the New items, Rename, Collapse, Delete. An environment: the New items,
   Reconnect, Environment settings, Remove. The Menu key or ⇧F10 opens it
   from the keyboard.
 - **Groups** hold tabs and other groups, as deep as you like. Make one
@@ -197,7 +198,7 @@ back.
   | ⌘1–8, ⌘9 | go to tab 1–8, the last tab |
   | ⌃Tab / ⌃⇧Tab | next / previous tab |
   | ⌘⇧↑ / ⌘⇧↓ | move a row up / down in its group |
-  | ⌘R, ⌘[ / ⌘], ⇧⌘C | a browser tab: reload, back / forward, copy the address |
+  | ⌘R, ⇧⌘R, ⌘[ / ⌘], ⇧⌘C | a browser tab: reload, hard reload, back / forward, copy the address |
   | ↑↓←→, Enter, F2, ⌫ | in the sidebar: move, fold, open, rename or delete a group |
   | Menu key, ⇧F10 | in the sidebar: the row's menu |
   | ⌘N | a new window: another tab on another screen |
