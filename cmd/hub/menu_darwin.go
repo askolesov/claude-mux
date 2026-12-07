@@ -55,6 +55,29 @@ static void nativeMenu(void) {
 	[NSApp setMainMenu:bar];
 	[NSApp setWindowsMenu:win];
 }
+// Bring the app forward with its frontmost window, out of the Dock if it
+// was minimized. orderFrontRegardless puts the window up even when the
+// system doesn't let the app take the focus from the one in front.
+static void raiseApp(void) {
+	NSWindow *w = NSApp.keyWindow ?: NSApp.mainWindow;
+	if (!w) {
+		for (NSWindow *x in NSApp.orderedWindows) {
+			if (x.visible && x.canBecomeMainWindow) { w = x; break; }
+		}
+	}
+	if (!w) {
+		for (NSWindow *x in NSApp.windows) {
+			if (x.miniaturized) { w = x; break; }
+		}
+	}
+	if (w.miniaturized) [w deminiaturize:nil];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	[NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
+	[w makeKeyAndOrderFront:nil];
+	[w orderFrontRegardless];
+}
 static void setBadge(const char *label) {
 	[[NSApp dockTile] setBadgeLabel:(label[0] ? [NSString stringWithUTF8String:label] : nil)];
 }
@@ -66,6 +89,10 @@ import "unsafe"
 // nativeMenu gives the app the menus a Mac app has: without an Edit menu a
 // web view takes no ⌘C or ⌘V.
 func nativeMenu() { C.nativeMenu() }
+
+// raise brings the app to the front with its frontmost window, for a
+// `tab activate`. Run it on the main thread.
+func raise() { C.raiseApp() }
 
 // badge sets the Dock icon's badge: the count of tabs that wait, or ""
 // for none. Run it on the main thread.
