@@ -217,6 +217,7 @@ func TestDesktop(t *testing.T) {
 		Paths:     func(from string) []string { calls = append(calls, "paths "+from); return []string{"/tmp/a b.png"} },
 		Badge:     func(label string) { calls = append(calls, "badge "+label) },
 		NewWindow: func() { calls = append(calls, "window") },
+		Raise:     func() { calls = append(calls, "raise") },
 	}
 	call := func(handler http.Handler, path, body, origin string, key bool) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7777/hub/desktop/"+path, strings.NewReader(body))
@@ -241,6 +242,7 @@ func TestDesktop(t *testing.T) {
 		{"paths", `{"from":"drag"}`, "paths drag"},
 		{"badge", `{"label":"2"}`, "badge 2"},
 		{"window", "", "window"},
+		{"raise", "", "raise"},
 	} {
 		calls = nil
 		if rec := call(handler, c.path, c.body, own, true); rec.Code/100 != 2 || len(calls) != 1 || calls[0] != c.want {

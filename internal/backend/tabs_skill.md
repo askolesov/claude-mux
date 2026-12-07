@@ -1,6 +1,6 @@
 ---
 name: tabs
-description: Use when the user asks to open, close, rename, move, restart or list tabs in claude-mux (the window this session runs in), to make, rename or remove groups or flatten them, to set or switch off a tab's startup message or change its settings (arguments, directory, command, address), to start another Claude, terminal or browser tab, to run something in a new terminal tab, to open a page in a browser tab, or to send a prompt to another tab and read what it printed. Only tabs of this environment.
+description: Use when the user asks to open, close, rename, move, restart, switch to or list tabs in claude-mux (the window this session runs in), to make, rename or remove groups or flatten them, to set or switch off a tab's startup message or change its settings (arguments, directory, command, address), to start another Claude, terminal or browser tab, to run something in a new terminal tab, to open a page in a browser tab, or to send a prompt to another tab and read what it printed. Only tabs of this environment.
 ---
 
 # claude-mux tabs
@@ -28,5 +28,8 @@ in). Run it with the Bash tool, quoting the variable.
   without it); `--no-message` switches it off, `--message-on` back on.
 - `tab restart self` ends this session's current turn; it comes back with
   its startup message, if it has one. Browser tabs can't be restarted.
+- `tab activate TAB` switches the user's window to TAB and brings it to
+  the front — only when the user asked to be taken there; it pulls them
+  away from what they are looking at.
 - Close a tab only when the user asked for it, or it is one you opened for
   a finished job; never close this tab (self) unless asked.

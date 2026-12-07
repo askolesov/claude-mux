@@ -45,6 +45,7 @@ type Manager struct {
 	claude   Claude         // what CheckClaude last found
 	sessions []*Session
 	groups   []*Group
+	activate Activation // the last `tab activate`, for the windows to show
 }
 
 // State is backend.json, at version stateChain.Version() (migrations.go).

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -122,6 +123,13 @@ func cliRoutes(r *gin.Engine, m *Manager, token string) {
 		}
 		respond(c, nil, err)
 	})
+	g.POST("/tabs/:ref/activate", func(c *gin.Context) {
+		s, err := m.Find(c.Param("ref"))
+		if err == nil {
+			m.Activate(s.ID)
+		}
+		respond(c, nil, err)
+	})
 	g.POST("/groups", func(c *gin.Context) {
 		var req struct {
 			Name  string `json:"name"`
@@ -169,6 +177,35 @@ func cliRoutes(r *gin.Engine, m *Manager, token string) {
 		lines, _ := strconv.Atoi(c.DefaultQuery("lines", "40"))
 		c.String(http.StatusOK, s.Screen(lines))
 	})
+}
+
+// Activation is a request to show a tab in the window, `tab activate`'s:
+// the page that sees At change selects Tab, as a click on it would, and
+// brings its window to the front. At is new on every request, so asking for
+// the same tab twice shows it twice; a page that opens later sees the last
+// one and leaves it be.
+type Activation struct {
+	Tab string `json:"tab"`
+	At  int64  `json:"at"` // when it was asked for, in Unix nanoseconds
+}
+
+// Activate asks the windows to show tab id.
+func (m *Manager) Activate(id string) {
+	m.mu.Lock()
+	m.activate = Activation{Tab: id, At: time.Now().UnixNano()}
+	m.mu.Unlock()
+	m.changes.Notify()
+}
+
+// Activated is the last Activate, nil if there was none.
+func (m *Manager) Activated() *Activation {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.activate.Tab == "" {
+		return nil
+	}
+	a := m.activate
+	return &a
 }
 
 // TreeView is the environment's tree as the tab commands list it.

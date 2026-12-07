@@ -4,6 +4,7 @@ package backend
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -305,5 +306,48 @@ func TestTabMoveEdges(t *testing.T) {
 	// flattening: delete the inner group, what it held moves up
 	if out, code := tabCmd(t, srv, me.ID, "group", "delete", sec.ID); code != 0 {
 		t.Fatalf("delete: %s", out)
+	}
+}
+
+func TestTabActivate(t *testing.T) {
+	m := newTestManager(t)
+	srv := httptest.NewServer(NewHookHandler(m, "tok"))
+	defer srv.Close()
+	me, _ := m.Create(KindBrowser, "me", "", "", Options{URL: "http://localhost:1"})
+	other, _ := m.Create(KindBrowser, "other", "", "", Options{URL: "http://localhost:2"})
+	if m.Activated() != nil {
+		t.Fatalf("activated before any: %+v", m.Activated())
+	}
+
+	if out, code := tabCmd(t, srv, me.ID, "activate", "other"); code != 0 {
+		t.Fatalf("activate by name: %s", out)
+	}
+	first := m.Activated()
+	if first == nil || first.Tab != other.ID || first.At == 0 {
+		t.Fatalf("after activate: %+v", first)
+	}
+	// the same tab again is a new request; self is this tab
+	if out, code := tabCmd(t, srv, me.ID, "activate", "other"); code != 0 || m.Activated().At == first.At {
+		t.Fatalf("activate again: %s %+v", out, m.Activated())
+	}
+	if out, code := tabCmd(t, srv, me.ID, "activate", "self"); code != 0 || m.Activated().Tab != me.ID {
+		t.Fatalf("activate self: %s %+v", out, m.Activated())
+	}
+	// the page reads it in the state the hub follows
+	data, _ := json.Marshal((&Handler{m: m}).snapshot())
+	if !strings.Contains(string(data), `"activate":{"tab":"`+me.ID+`"`) {
+		t.Errorf("state without the activation: %s", data)
+	}
+
+	// no such tab: a non-zero exit that says so, and nothing changes
+	before := *m.Activated()
+	if out, code := tabCmd(t, srv, me.ID, "activate", "nope"); code == 0 || !strings.Contains(out, "nope") {
+		t.Errorf("activate of a missing tab: %d %s", code, out)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "activate"); code == 0 || !strings.Contains(out, "usage") {
+		t.Errorf("activate without a tab: %d %s", code, out)
+	}
+	if *m.Activated() != before {
+		t.Errorf("a refused activate changed it: %+v", m.Activated())
 	}
 }

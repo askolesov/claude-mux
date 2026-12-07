@@ -115,10 +115,12 @@ type StateView struct {
 	Sessions   []SessionView `json:"sessions"`
 	Groups     []Group       `json:"groups"`
 	DefaultCwd string        `json:"defaultCwd"`
+	Activate   *Activation   `json:"activate,omitempty"` // the last `tab activate`
 }
 
 func (h *Handler) snapshot() StateView {
-	return StateView{Claude: h.m.Claude(), Sessions: h.m.List(), Groups: h.m.Groups(), DefaultCwd: h.m.defaultCwd}
+	return StateView{Claude: h.m.Claude(), Sessions: h.m.List(), Groups: h.m.Groups(), DefaultCwd: h.m.defaultCwd,
+		Activate: h.m.Activated()}
 }
 
 func (h *Handler) state(c *gin.Context) { c.JSON(http.StatusOK, h.snapshot()) }

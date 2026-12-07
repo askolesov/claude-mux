@@ -1051,6 +1051,37 @@ function markSeen(key) {
   if (t?.unseen && document.visibilityState === "visible") api(t.env, "POST", `/api/sessions/${t.id}/seen`).catch(() => {});
 }
 
+// ---------- tab activate ----------
+// `tab activate` stamps the backend's state with the tab to show (activate:
+// {tab, at}). Each new stamp is acted on once, by the window that had the
+// focus last: it selects the tab, as a click would, and asks the app to
+// come to the front, which marks the tab seen as the window takes the
+// focus. A page that loads, or meets an environment, takes the stamp it
+// finds as already done.
+const activations = new Map(); // env id -> the last stamp seen
+function followActivations() {
+  for (const e of envs) {
+    const b = backendOf(e.id);
+    if (!b) continue;
+    const a = b.activate, at = a?.at || 0, seen = activations.get(e.id);
+    activations.set(e.id, at);
+    if (seen === undefined || !a || at === seen || !lastFocused()) continue;
+    const key = e.id + "/" + a.tab;
+    if (!tab(key)) continue;
+    select(key);
+    if (hubDesktop) request("POST", "/hub/desktop/raise").catch(() => {});
+    else window.focus();
+  }
+}
+// lastFocused: this window had the focus last of the open ones; if that
+// one is gone, the first window stands in.
+function lastFocused() {
+  const last = store.get("mux.lastWindow");
+  if (last === winId) return true;
+  if (last && peers.has(last)) return false;
+  return winPlace()[0] === 1;
+}
+
 function step(dir) {
   const list = visual();
   if (!list.length) return;
@@ -1183,6 +1214,7 @@ function streamHub() {
     if (!saving) applyHubSettings();
     keysToIds();
     refresh();
+    followActivations();
     if ($("setDlg").open && !$("setDlg").contains(document.activeElement?.matches("input, select, textarea") ? document.activeElement : null)) renderSettings();
   };
 }
@@ -2594,7 +2626,8 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") claimSize();
   if (selected) markSeen(selected);
 });
-window.addEventListener("focus", () => { store.set("mux.focus", "1"); claimSize(); if (selected) markSeen(selected); });
+if (document.hasFocus()) store.set("mux.lastWindow", winId);
+window.addEventListener("focus", () => { store.set("mux.focus", "1"); store.set("mux.lastWindow", winId); claimSize(); if (selected) markSeen(selected); });
 window.addEventListener("blur", () => store.set("mux.focus", "0"));
 setInterval(render, 30000); // keep the "for 3m" titles moving
 // Measure again once the terminal font has loaded.

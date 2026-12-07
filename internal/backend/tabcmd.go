@@ -39,6 +39,8 @@ const tabUsage = `claude-mux-backend tab: the tabs of this environment, from ins
                                           starts), claude's arguments, its directory,
                                           a terminal's command, a browser tab's address
   tab restart TAB                         restart what runs in a tab (or start it)
+  tab activate TAB                        show a tab in the window, as a click on it
+                                          does, and bring the window to the front
   tab send TAB TEXT [--no-enter]          type TEXT into a tab, then Enter
   tab screen TAB [--lines N]              the last N lines a tab printed (default 40)
   tab group new NAME [--group GROUP | --top]   a group, next to this tab or in GROUP
@@ -223,6 +225,11 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 			return errors.New("usage: tab restart TAB")
 		}
 		return c.call(http.MethodPost, "/tabs/"+url.PathEscape(c.ref(rest[0]))+"/restart", nil, nil)
+	case "activate":
+		if len(rest) != 1 {
+			return errors.New("usage: tab activate TAB")
+		}
+		return c.call(http.MethodPost, "/tabs/"+url.PathEscape(c.ref(rest[0]))+"/activate", nil, nil)
 	case "group":
 		return c.group(rest, out)
 	case "screen":

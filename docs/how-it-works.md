@@ -122,7 +122,7 @@ The hub's own API is `/hub/...`:
 |---|---|
 | `GET /hub/ws` | WebSocket: version, platform, the kinds of environment this machine can add, the state directory, environments with each backend's state, update state, settings, whether the page is in the app's window (`desktop`), on every change |
 | `GET /hub/info` | the version, and whether it has a window (`desktop`): a second start asks it whether a hub runs here |
-| `POST /hub/desktop/notify`, `/open`, `/paths`, `/badge`, `/window` | what the app's window does for its page (see The window); 404 in the browser |
+| `POST /hub/desktop/notify`, `/open`, `/paths`, `/badge`, `/window`, `/raise` | what the app's window does for its page (see The window); 404 in the browser |
 | `GET /hub/targets/:kind` | what can be added: hosts from `~/.ssh/config`, running containers, WSL distros |
 | `POST /hub/environments`, `PUT /hub/environments/:id`, `DELETE /hub/environments/:id` | add, rename (not local), remove |
 | `PUT /hub/environments/order` | reorder (local included): `{"ids": […]}` |
@@ -369,7 +369,8 @@ printed, escapes taken out), `move` (a tab or a group: into a group, to the
 top level, before or after another node — what dragging does), `set` (what
 Tab settings saves, as a patch: the startup message on, off or new, Claude's
 arguments, the directory, a terminal's command, a browser tab's address;
-a setting the kind doesn't take is refused), `restart`, and `group
+a setting the kind doesn't take is refused), `restart`, `activate` (shows
+the tab in the window and brings it forward; see The window), and `group
 new|rename|delete` (deleting a group moves what it held up; no tab closes).
 A tab is named by its id, by its name when only one tab has it, or `self`;
 a group by its id or unique name; flags may come before or after it. The
@@ -645,6 +646,13 @@ program (`hub.Desktop`).
 - **Mac**: `menu_darwin.go` adds the menus a Mac app needs (without an Edit
   menu a web view takes no ⌘C or ⌘V), and `badge` sets the Dock count
   (`/hub/desktop/badge`).
+- **`tab activate`** stamps the backend's state with the tab to show
+  (`activate: {tab, at}`, a new `at` each time). The window that had the
+  focus last selects that tab when the stamp changes, as a click would,
+  and asks the hub to bring the app forward (`/hub/desktop/raise`: on a
+  Mac, out of the Dock and in front even if the system keeps the focus
+  elsewhere; nothing yet on Windows and Linux). A page that loads takes
+  the stamp it finds as already done.
 - **Links** clicked in a terminal go to the hub (`/hub/desktop/open`),
   which opens http and https links with a host in the default
   browser, and nothing else: the web view opens no windows of its own. In

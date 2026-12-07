@@ -65,6 +65,7 @@ func (h *Hub) Handler(key string, d *Desktop) http.Handler {
 	desktop.POST("/paths", hh.filePaths)
 	desktop.POST("/badge", hh.badge)
 	desktop.POST("/window", hh.newWindow)
+	desktop.POST("/raise", hh.raise)
 
 	r.Any("/env/:id/*path", hh.keyed, hh.toEnv)
 	return r
@@ -282,6 +283,13 @@ func (hh handler) badge(c *gin.Context) {
 // newWindow opens another window of the app's own on this hub.
 func (hh handler) newWindow(c *gin.Context) {
 	hh.desktop.NewWindow()
+	respond(c, nil, nil)
+}
+
+// raise brings the app and its windows to the front, for a page that was
+// asked to show a tab (`tab activate`).
+func (hh handler) raise(c *gin.Context) {
+	hh.desktop.Raise()
 	respond(c, nil, nil)
 }
 

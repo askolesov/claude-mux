@@ -51,6 +51,7 @@ func desktop() *hub.Desktop {
 		},
 		Badge:     func(label string) { onMain(func() { badge(label) }) },
 		NewWindow: func() { onMain(func() { mainThread.newWindow() }) },
+		Raise:     func() { onMain(raise) },
 	}
 }
 
