@@ -2,8 +2,11 @@ package backend
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // renameWait is how long a Claude tab's new name waits for claude to report
@@ -18,6 +21,36 @@ func CheckName(name string) (string, error) {
 		return "", errors.New("a name is one line, not empty")
 	}
 	return name, nil
+}
+
+// MaxNote caps a tab's note, in characters: it shows after the name.
+const MaxNote = 200
+
+// SetNote sets the text shown after a tab's name, "" for none. It is the
+// tab's own, apart from the name: nothing is typed into the session, and a
+// rename keeps it. Whatever writes it (an agent's status, a reminder)
+// decides what it means.
+func (m *Manager) SetNote(id, note string) error {
+	note = strings.TrimSpace(note)
+	if strings.IndexFunc(note, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }) >= 0 {
+		return errors.New("a note is one line of text: no control characters or line breaks")
+	}
+	if n := utf8.RuneCountInString(note); n > MaxNote {
+		return fmt.Errorf("a note is at most %d characters, not %d", MaxNote, n)
+	}
+	s, err := m.Get(id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	changed := s.Note != note
+	s.Note = note
+	s.mu.Unlock()
+	if changed {
+		m.save()
+		m.changes.Notify()
+	}
+	return nil
 }
 
 // Rename names a tab; the new name shows at once. A Claude tab's name is

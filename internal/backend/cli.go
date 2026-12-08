@@ -90,6 +90,28 @@ func cliRoutes(r *gin.Engine, m *Manager, token string) {
 		}
 		respond(c, nil, err)
 	})
+	g.GET("/tabs/:ref", func(c *gin.Context) {
+		s, err := m.Find(c.Param("ref"))
+		if err != nil {
+			respond(c, nil, err)
+			return
+		}
+		v := s.View()
+		respond(c, TabInfo{SessionView: v, Group: m.groupPath(v.Parent)}, nil)
+	})
+	g.PUT("/tabs/:ref/note", func(c *gin.Context) {
+		var req struct {
+			Note string `json:"note"`
+		}
+		if !bind(c, &req) {
+			return
+		}
+		s, err := m.Find(c.Param("ref"))
+		if err == nil {
+			err = m.SetNote(s.ID, req.Note)
+		}
+		respond(c, nil, err)
+	})
 	g.PUT("/tabs/:ref/place", func(c *gin.Context) {
 		var req struct {
 			Group  string `json:"group"`
@@ -206,6 +228,33 @@ func (m *Manager) Activated() *Activation {
 	}
 	a := m.activate
 	return &a
+}
+
+// TabInfo is one tab as `tab info` shows it: the tab, and the names of the
+// groups it is in, outermost first ("bots / secretary"; "" at the top).
+type TabInfo struct {
+	SessionView
+	Group string `json:"group"`
+}
+
+// groupPath is the names of a group and the groups above it, outermost
+// first, joined with " / ".
+func (m *Manager) groupPath(id string) string {
+	byID := map[string]Group{}
+	for _, g := range m.Groups() {
+		byID[g.ID] = g
+	}
+	var names []string
+	for seen := map[string]bool{}; id != "" && !seen[id]; {
+		g, ok := byID[id]
+		if !ok {
+			break
+		}
+		seen[id] = true
+		names = append([]string{g.Name}, names...)
+		id = g.Parent
+	}
+	return strings.Join(names, " / ")
 }
 
 // TreeView is the environment's tree as the tab commands list it.

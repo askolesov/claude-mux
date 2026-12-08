@@ -1,6 +1,6 @@
 ---
 name: tabs
-description: Use when the user asks to open, close, rename, move, restart, switch to or list tabs in claude-mux (the window this session runs in), to make, rename or remove groups or flatten them, to set or switch off a tab's startup message or change its settings (arguments, directory, command, address), to start another Claude, terminal or browser tab, to run something in a new terminal tab, to open a page in a browser tab, or to send a prompt to another tab and read what it printed. Only tabs of this environment.
+description: Use when the user asks to open, close, rename, move, restart, switch to or list tabs in claude-mux (the window this session runs in), to make, rename or remove groups or flatten them, to show a note after a tab's name (where it stands), to read this tab's own info, to set or switch off a tab's startup message or change its settings (arguments, directory, command, address), to start another Claude, terminal or browser tab, to run something in a new terminal tab, to open a page in a browser tab, or to send a prompt to another tab and read what it printed. Only tabs of this environment.
 ---
 
 # claude-mux tabs
@@ -13,6 +13,9 @@ in). Run it with the Bash tool, quoting the variable.
 %USAGE%```
 
 - `tab list` first, to see the tree and the ids; `*` is this tab.
+  `tab info` is this tab alone (its name, note, group, session, settings).
+- `tab note self "TEXT"` shows TEXT after this tab's name, `name (TEXT)`;
+  `tab note self ""` clears it. The name itself is untouched.
 - A new tab goes next to this one, in its group, unless --group or --top
   says otherwise; a terminal or Claude tab starts in this session's
   directory unless --cwd says otherwise.

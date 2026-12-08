@@ -351,3 +351,83 @@ func TestTabActivate(t *testing.T) {
 		t.Errorf("a refused activate changed it: %+v", m.Activated())
 	}
 }
+
+func TestTabInfoAndNote(t *testing.T) {
+	shellOverride = "/bin/sh"
+	t.Cleanup(func() { shellOverride = "" })
+	m := newTestManager(t)
+	srv := httptest.NewServer(NewHookHandler(m, "tok"))
+	defer srv.Close()
+	g, _ := m.CreateGroup("now", "", "")
+	me, _ := m.Create(KindTerminal, "robinhood", g.ID, "", Options{})
+	other, _ := m.Create(KindTerminal, "other", "", "", Options{})
+
+	// info: this tab by default, a named one, JSON
+	out, code := tabCmd(t, srv, me.ID, "info")
+	if code != 0 {
+		t.Fatalf("info: %s", out)
+	}
+	for _, want := range []string{"id: " + me.ID, "name: robinhood", "kind: terminal", "group: now", "status: "} {
+		if !strings.Contains(out, want) {
+			t.Errorf("info has no %q:\n%s", want, out)
+		}
+	}
+	if out, _ := tabCmd(t, srv, me.ID, "info", "other"); !strings.Contains(out, "id: "+other.ID) {
+		t.Errorf("info other:\n%s", out)
+	}
+	out, _ = tabCmd(t, srv, me.ID, "info", "--json")
+	var v struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		Group string `json:"group"`
+		Note  string `json:"note"`
+	}
+	if err := json.Unmarshal([]byte(out), &v); err != nil || v.ID != me.ID || v.Group != "now" {
+		t.Fatalf("info --json: %v %s", err, out)
+	}
+
+	// note: set on self, shown by info and list, the name untouched; cleared
+	if out, code := tabCmd(t, srv, me.ID, "note", "self", "👀 Mike: review #812"); code != 0 {
+		t.Fatalf("note: %s", out)
+	}
+	if vv := me.View(); vv.Note != "👀 Mike: review #812" || vv.Name != "robinhood" {
+		t.Fatalf("after note: %+v", vv.SavedTab)
+	}
+	if out, _ := tabCmd(t, srv, me.ID, "info"); !strings.Contains(out, "note: 👀 Mike: review #812") {
+		t.Errorf("info shows no note:\n%s", out)
+	}
+	if out, _ := tabCmd(t, srv, me.ID, "list"); !strings.Contains(out, "robinhood (👀 Mike: review #812)") {
+		t.Errorf("list shows no note:\n%s", out)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "rename", "self", "rh"); code != 0 || me.View().Note == "" {
+		t.Errorf("rename dropped the note: %s %+v", out, me.View().SavedTab)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "note", "self", ""); code != 0 || me.View().Note != "" {
+		t.Errorf("clear: %s %+v", out, me.View().SavedTab)
+	}
+	// the note survives a restart of the manager (it is saved)
+	_, _ = tabCmd(t, srv, me.ID, "note", "self", "⏳ CI")
+	m2 := &Manager{stateFile: m.stateFile, defaultCwd: m.defaultCwd}
+	if err := m2.load(); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := m2.Get(me.ID); err != nil || s.View().Note != "⏳ CI" {
+		t.Errorf("note not saved: %v", err)
+	}
+	// one line, capped
+	if out, code := tabCmd(t, srv, me.ID, "note", "self", strings.Repeat("é", 200)); code != 0 {
+		t.Errorf("200 runes refused: %s", out)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "note", "self", "   "); code != 0 || me.View().Note != "" {
+		t.Errorf("blank note not cleared: %s %q", out, me.View().Note)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "note", "self", "⏳", "CI", "on", "#3863"); code != 0 || me.View().Note != "⏳ CI on #3863" {
+		t.Errorf("unquoted words: %s %q", out, me.View().Note)
+	}
+	for _, args := range [][]string{{"note", "self", "a\nb"}, {"note", "self", "a\u2028b"}, {"note", "self", "a\x1b[31mb"},
+		{"note", "self", "a\tb"}, {"note", "self", strings.Repeat("x", 201)}, {"note"}, {"note", "self"}, {"note", "nope", "x"}} {
+		if out, code := tabCmd(t, srv, me.ID, args...); code == 0 {
+			t.Errorf("%q succeeded: %s", args, out)
+		}
+	}
+}
