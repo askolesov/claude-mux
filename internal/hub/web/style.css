@@ -177,6 +177,7 @@ body.compact .tab { padding-top: 5px; padding-bottom: 5px; }
 .tab.dead .name { color: var(--exited-text); }
 .tab .mark { font-size: 11px; color: var(--muted); }
 .note { color: var(--muted); font-weight: 400; }
+.head .tname { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .trow.dragging { opacity: .4; }
 .envblock.drop-before { box-shadow: 0 -2px 0 var(--accent); }
 .envblock.drop-after { box-shadow: 0 2px 0 var(--accent); }

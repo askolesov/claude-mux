@@ -552,7 +552,7 @@ function envNote(e) {
 }
 
 // A tab's note (`tab note`), shown after its name in brackets: "name (note)".
-const noteOf = (t) => (t.note ? `<span class="note"> (${esc(t.note)})</span>` : "");
+const noteOf = (t) => (t.note ? `<span class="note" title="${esc(t.note)}"> (${esc(t.note)})</span>` : "");
 
 // A tab row: its dot, then its name and, in Detailed rows, its directory.
 function tabRow(t, depth, path) {

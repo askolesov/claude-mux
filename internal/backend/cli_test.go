@@ -415,7 +415,17 @@ func TestTabInfoAndNote(t *testing.T) {
 		t.Errorf("note not saved: %v", err)
 	}
 	// one line, capped
-	for _, args := range [][]string{{"note", "self", "a\nb"}, {"note", "self", strings.Repeat("x", 201)}, {"note"}, {"note", "nope", "x"}} {
+	if out, code := tabCmd(t, srv, me.ID, "note", "self", strings.Repeat("é", 200)); code != 0 {
+		t.Errorf("200 runes refused: %s", out)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "note", "self", "   "); code != 0 || me.View().Note != "" {
+		t.Errorf("blank note not cleared: %s %q", out, me.View().Note)
+	}
+	if out, code := tabCmd(t, srv, me.ID, "note", "self", "⏳", "CI", "on", "#3863"); code != 0 || me.View().Note != "⏳ CI on #3863" {
+		t.Errorf("unquoted words: %s %q", out, me.View().Note)
+	}
+	for _, args := range [][]string{{"note", "self", "a\nb"}, {"note", "self", "a\u2028b"}, {"note", "self", "a\x1b[31mb"},
+		{"note", "self", "a\tb"}, {"note", "self", strings.Repeat("x", 201)}, {"note"}, {"note", "self"}, {"note", "nope", "x"}} {
 		if out, code := tabCmd(t, srv, me.ID, args...); code == 0 {
 			t.Errorf("%q succeeded: %s", args, out)
 		}

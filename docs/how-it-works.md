@@ -372,12 +372,13 @@ arguments, the directory, a terminal's command, a browser tab's address;
 a setting the kind doesn't take is refused), `restart`, `activate` (shows
 the tab in the window and brings it forward; see The window), and `group
 new|rename|delete` (deleting a group moves what it held up; no tab closes).
-`info` prints one tab (the calling tab by default): everything the backend
-keeps about it, its group path and, with `--json`, the same as an object.
+`info` prints one tab (the calling tab by default): what the backend keeps
+about it and its group path; `--json` gives all of it as an object.
 `note` sets free text shown after the tab's name, `name (note)`, in the
 sidebar, above the terminal and in Jump; it is kept apart from the name
-(saved, at most 200 characters, one line), so nothing is typed into the
-session and a rename keeps it. What a note means is up to whoever writes it
+(saved, at most 200 characters, one line, no control characters), so
+nothing is typed into the session and a rename keeps it. Going back to a
+version before notes drops them. What a note means is up to whoever writes it
 — an agent reporting where it stands, for example.
 A tab is named by its id, by its name when only one tab has it, or `self`;
 a group by its id or unique name; flags may come before or after it. The

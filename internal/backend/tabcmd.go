@@ -27,7 +27,7 @@ const tabUsage = `claude-mux-backend tab: the tabs of this environment, from ins
       [--shell COMMAND]                   terminal: a command instead of the shell
       [--url URL]                         browser: the address (from this environment)
   tab info [TAB] [--json]                 everything about one tab (default: this one)
-  tab note TAB TEXT                       text shown after the tab's name, "name (TEXT)";
+  tab note TAB TEXT…                      text shown after the tab's name, "name (TEXT)";
                                           "" clears it. The name stays as it is
   tab close TAB                           close a tab (its process ends)
   tab rename TAB NAME                     rename a tab (a Claude tab's via /rename)
@@ -209,10 +209,11 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 		printInfo(out, v, c.self)
 		return nil
 	case "note":
-		if len(rest) != 2 {
+		if len(rest) < 2 {
 			return errors.New(`usage: tab note TAB TEXT ("" clears it)`)
 		}
-		return c.call(http.MethodPut, "/tabs/"+url.PathEscape(c.ref(rest[0]))+"/note", map[string]any{"note": rest[1]}, nil)
+		note := strings.Join(rest[1:], " ")
+		return c.call(http.MethodPut, "/tabs/"+url.PathEscape(c.ref(rest[0]))+"/note", map[string]any{"note": note}, nil)
 	case "move":
 		fs := flag.NewFlagSet("tab move", flag.ContinueOnError)
 		group := fs.String("group", "", "into this group")
@@ -394,8 +395,6 @@ func answerError(res *http.Response) error {
 	return errors.New(res.Status)
 }
 
-// printTree prints the tree as the sidebar shows it: groups and tabs in
-// order, indented, * before the tab it runs in.
 // displayName is a tab's name as the sidebar shows it: "name (note)".
 func displayName(name, note string) string {
 	if note == "" {
@@ -443,6 +442,8 @@ func printInfo(out io.Writer, v TabInfo, self string) {
 	}
 }
 
+// printTree prints the tree as the sidebar shows it: groups and tabs in
+// order, indented, * before the tab it runs in.
 func printTree(out io.Writer, tree TreeView, self string) {
 	type item struct {
 		group *Group

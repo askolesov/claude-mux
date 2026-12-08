@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -31,8 +32,8 @@ const MaxNote = 200
 // decides what it means.
 func (m *Manager) SetNote(id, note string) error {
 	note = strings.TrimSpace(note)
-	if strings.ContainsAny(note, "\r\n") {
-		return errors.New("a note is one line")
+	if strings.IndexFunc(note, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }) >= 0 {
+		return errors.New("a note is one line of text: no control characters or line breaks")
 	}
 	if n := utf8.RuneCountInString(note); n > MaxNote {
 		return fmt.Errorf("a note is at most %d characters, not %d", MaxNote, n)
