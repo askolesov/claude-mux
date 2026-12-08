@@ -127,13 +127,19 @@ back.
   A folded group shows its most urgent tab's state as a dot. The window
   title and the Dock icon count the Claude tabs that wait; terminals and
   pages never notify.
-- **Tabs from inside a tab**: `"$CLAUDE_MUX_BIN" tab list | new | close |
-  rename | send | screen` manages the tabs of that tab's environment, from a
-  script or by hand. Every Claude tab loads a small plugin
-  (`--plugin-dir`, for that session only) whose skill teaches claude the
-  same commands, so you can ask it to "open a terminal tab and run the
-  tests there" or to hand a prompt to another Claude tab and read its
-  answer. Only tabs of the same environment; `tab --help` lists the rest.
+- **Tabs from inside a tab**: `"$CLAUDE_MUX_BIN" tab list | info | new |
+  close | rename | note | move | set | restart | send | screen | group …`
+  manages the tabs of that tab's environment, from a script or by hand.
+  Every Claude tab loads a small plugin (`--plugin-dir`, for that session
+  only) whose skill teaches claude the same commands, so you can ask it to
+  "open a terminal tab and run the tests there" or to hand a prompt to
+  another Claude tab and read its answer. Only tabs of the same environment;
+  `tab --help` lists them all.
+- **Notes**: `tab note self "TEXT"` shows TEXT after a tab's name,
+  `name (TEXT)`, without renaming it. claude-mux gives a note no meaning;
+  one way to use it is the [tab-state](https://github.com/askolesov/public-skills/tree/main/tab-state)
+  skill, with which a task tab keeps its note at where it stands (⏳ working,
+  👀 waiting on someone, 🙋 needs you, 🔴 stuck, ✅ done).
 - **Tab settings** (… above the terminal, ⌘I, or right-click a tab): for
   Claude its directory, startup message and arguments, for a terminal its
   directory and shell, for a browser tab its address. Saving a new
