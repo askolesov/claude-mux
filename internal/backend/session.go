@@ -46,6 +46,7 @@ type SavedTab struct {
 	StartupMessage StartupMessage `json:"startupMessage"` // its own first prompt when its claude starts again
 	Shell          string         `json:"shell"`          // a terminal's command; "" for the login shell
 	URL            string         `json:"url"`            // a browser tab's address
+	Note           string         `json:"note,omitempty"` // free text shown after the name, "name (note)"; set by `tab note`
 }
 
 // Session is a tab: claude or a shell in a pty, or a browser tab's page,

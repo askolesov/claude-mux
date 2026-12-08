@@ -26,6 +26,9 @@ const tabUsage = `claude-mux-backend tab: the tabs of this environment, from ins
       [--args "ARGS"] [--message TEXT]    claude: its arguments, a startup message
       [--shell COMMAND]                   terminal: a command instead of the shell
       [--url URL]                         browser: the address (from this environment)
+  tab info [TAB] [--json]                 everything about one tab (default: this one)
+  tab note TAB TEXT                       text shown after the tab's name, "name (TEXT)";
+                                          "" clears it. The name stays as it is
   tab close TAB                           close a tab (its process ends)
   tab rename TAB NAME                     rename a tab (a Claude tab's via /rename)
   tab move TAB|GROUP [--group GROUP | --top] [--before REF | --after REF]
@@ -180,6 +183,36 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 		}
 		text := strings.Join(pos[1:], " ")
 		return c.call(http.MethodPost, "/tabs/"+url.PathEscape(c.ref(pos[0]))+"/send", map[string]any{"text": text, "enter": !*noEnter}, nil)
+	case "info":
+		fs := flag.NewFlagSet("tab info", flag.ContinueOnError)
+		asJSON := fs.Bool("json", false, "print JSON")
+		pos, err := parseArgs(fs, rest)
+		if err != nil {
+			return err
+		}
+		if len(pos) > 1 {
+			return errors.New("usage: tab info [TAB] [--json]")
+		}
+		ref := c.self
+		if len(pos) == 1 {
+			ref = c.ref(pos[0])
+		}
+		var v TabInfo
+		if err := c.call(http.MethodGet, "/tabs/"+url.PathEscape(ref), nil, &v); err != nil {
+			return err
+		}
+		if *asJSON {
+			enc := json.NewEncoder(out)
+			enc.SetIndent("", "  ")
+			return enc.Encode(v)
+		}
+		printInfo(out, v, c.self)
+		return nil
+	case "note":
+		if len(rest) != 2 {
+			return errors.New(`usage: tab note TAB TEXT ("" clears it)`)
+		}
+		return c.call(http.MethodPut, "/tabs/"+url.PathEscape(c.ref(rest[0]))+"/note", map[string]any{"note": rest[1]}, nil)
 	case "move":
 		fs := flag.NewFlagSet("tab move", flag.ContinueOnError)
 		group := fs.String("group", "", "into this group")
@@ -363,6 +396,53 @@ func answerError(res *http.Response) error {
 
 // printTree prints the tree as the sidebar shows it: groups and tabs in
 // order, indented, * before the tab it runs in.
+// displayName is a tab's name as the sidebar shows it: "name (note)".
+func displayName(name, note string) string {
+	if note == "" {
+		return name
+	}
+	return name + " (" + note + ")"
+}
+
+// printInfo prints one tab, a field a line; empty fields are left out.
+func printInfo(out io.Writer, v TabInfo, self string) {
+	line := func(k, val string) {
+		if val != "" {
+			_, _ = fmt.Fprintf(out, "%s: %s\n", k, val)
+		}
+	}
+	kind := string(v.Kind)
+	if v.RunsClaude {
+		kind += "+claude"
+	}
+	id := v.ID
+	if v.ID == self {
+		id += " (this tab)"
+	}
+	line("id", id)
+	line("name", v.Name)
+	line("note", v.Note)
+	line("kind", kind)
+	line("status", string(v.Status))
+	if !v.StatusSince.IsZero() {
+		line("since", v.StatusSince.Format(time.RFC3339))
+	}
+	line("group", v.Group)
+	line("cwd", v.Cwd)
+	line("branch", v.Branch)
+	line("url", v.URL)
+	line("shell", v.Shell)
+	line("args", strings.Join(v.Args, " "))
+	line("session", v.AgentSessionID)
+	if v.StartupMessage.Message != "" {
+		state := "off"
+		if v.StartupMessage.Enabled {
+			state = "on"
+		}
+		line("startup message", fmt.Sprintf("%s (%s)", v.StartupMessage.Message, state))
+	}
+}
+
 func printTree(out io.Writer, tree TreeView, self string) {
 	type item struct {
 		group *Group
@@ -406,7 +486,7 @@ func printTree(out io.Writer, tree TreeView, self string) {
 			if t.RunsClaude {
 				kind += "+claude"
 			}
-			_, _ = fmt.Fprintf(out, "%s %s%s  %s  %s  %s  %s\n", mark, pad, t.ID, kind, t.Status, t.Name, where)
+			_, _ = fmt.Fprintf(out, "%s %s%s  %s  %s  %s  %s\n", mark, pad, t.ID, kind, t.Status, displayName(t.Name, t.Note), where)
 		}
 	}
 	walk("", 0)

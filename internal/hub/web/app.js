@@ -551,15 +551,18 @@ function envNote(e) {
   return "";
 }
 
+// A tab's note (`tab note`), shown after its name in brackets: "name (note)".
+const noteOf = (t) => (t.note ? `<span class="note"> (${esc(t.note)})</span>` : "");
+
 // A tab row: its dot, then its name and, in Detailed rows, its directory.
 function tabRow(t, depth, path) {
   const fid = "t:" + t.key;
   const cls = ["trow", "tab", selected === t.key && "active", dead(t) && "dead"].filter(Boolean).join(" ");
   const mark = hasStartup(t) ? `<span class="mark" title="Startup message: ${esc(t.startupMessage.message)}">↻</span>` : "";
-  const name = editing?.fid === fid ? renameBox(fid, t.name, "Tab name") : `<span class="name">${esc(t.name)}</span>${mark}`;
+  const name = editing?.fid === fid ? renameBox(fid, t.name, "Tab name") : `<span class="name">${esc(t.name)}${noteOf(t)}</span>${mark}`;
   const where = t.kind === "browser" ? pageAddress(t).replace(/^https?:\/\//, "") : home(t.cwd);
   return `<div class="${cls}" role="treeitem" aria-level="${depth + 1}" aria-selected="${selected === t.key}" tabindex="-1" data-fid="${esc(fid)}" data-kind="tab" data-key="${esc(t.key)}" data-env="${esc(t.env)}" data-node="${esc(t.id)}" data-parent="${esc(t.parent || "")}" data-depth="${depth}" data-path="${esc(path.join("/"))}"
-    style="padding-left:${pad(depth) + 4}px" title="${esc(look(t).word)}${t.kind === "browser" ? "" : ` for ${ago(t.statusSince)}`} · ${esc(where)}" draggable="true">${guides(depth)}
+    style="padding-left:${pad(depth) + 4}px" title="${t.note ? esc(t.note) + " · " : ""}${esc(look(t).word)}${t.kind === "browser" ? "" : ` for ${ago(t.statusSince)}`} · ${esc(where)}" draggable="true">${guides(depth)}
     ${glyph(t.kind, t)}<span class="lines"><span class="line1">${name}</span>
     ${page.tabRows === "one" ? "" : `<span class="cwd">${esc(where)}</span>`}</span></div>`;
 }
@@ -573,7 +576,7 @@ function renderHead() {
   if (!t) { $("head").innerHTML = `<span class="crumb">Pick a tab on the left.</span>`; return; }
   if (t.kind === "browser") { renderPageHead(t); return; }
   const crumb = [crumbOf(t), home(t.cwd), t.branch, t.kind === "terminal" && t.runsClaude && "claude in a terminal"].filter(Boolean).join("  ·  ");
-  $("head").innerHTML = `<span class="tname">${esc(t.name)}</span><span class="crumb" title="${esc(t.cwd)}">${esc(crumb)}</span>${MORE}`;
+  $("head").innerHTML = `<span class="tname">${esc(t.name)}${noteOf(t)}</span><span class="crumb" title="${esc(t.cwd)}">${esc(crumb)}</span>${MORE}`;
 }
 // A browser tab's line: the name, where it is, back, forward, reload (stop
 // while loading), the address (Enter goes), open in the default browser, ….
@@ -583,7 +586,7 @@ function renderPageHead(t) {
   if (typing && $("head").dataset.key === t.key) { $("head").classList.toggle("loading", !!v?.loading); syncNav(v); return; }
   $("head").dataset.key = t.key;
   $("head").classList.toggle("loading", !!v?.loading);
-  $("head").innerHTML = `<span class="tname">${esc(t.name)}</span><span class="crumb short">${esc(crumbOf(t))}</span>
+  $("head").innerHTML = `<span class="tname">${esc(t.name)}${noteOf(t)}</span><span class="crumb short">${esc(crumbOf(t))}</span>
     <button class="icon-btn pnav" id="pBack" title="Back (${MOD}[)" aria-label="Back">${ICON("m15 18-6-6 6-6")}</button>
     <button class="icon-btn pnav" id="pFwd" title="Forward (${MOD}])" aria-label="Forward">${ICON("m9 18 6-6-6-6")}</button>
     <button class="icon-btn pnav" id="pReload" title="${v?.loading ? "Stop" : `Reload (${MOD}R); with Shift, a hard reload (${SHIFT_MOD}R)`}" aria-label="${v?.loading ? "Stop" : "Reload"}">${v?.loading ? ICON("M18 6 6 18M6 6l12 12") : ICON("M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5")}</button>
@@ -1937,7 +1940,7 @@ function renderPalette() {
     const only = { claude: "claude", term: "terminal", terminal: "terminal", web: "browser", browser: "browser" }[first];
     if (only) q = q.slice(first.length).trim();
     const vis = visual();
-    const found = actionsOnly ? [] : vis.filter((t) => (!only || t.kind === only) && fuzzy(`${t.name} ${crumbOf(t)} ${t.branch || ""}`, q))
+    const found = actionsOnly ? [] : vis.filter((t) => (!only || t.kind === only) && fuzzy(`${t.name} ${t.note || ""} ${crumbOf(t)} ${t.branch || ""}`, q))
       .sort((a, b) => look(a).rank - look(b).rank || vis.indexOf(a) - vis.indexOf(b));
     const actions = ACTIONS.filter(([k, l]) => fuzzy(l, q) && (k !== "tab-settings" || selected));
     pal.items = [...found.map((t) => ({ tab: t })), ...actions.map((a) => ({ action: a[0] }))];
@@ -1946,7 +1949,7 @@ function renderPalette() {
     for (const t of found) {
       const l = look(t);
       const where = crumbOf(t) + (t.kind === "terminal" && t.runsClaude ? " · claude in a terminal" : "");
-      html += item(`${glyph(t.kind, t)}<span class="name">${esc(t.name)}</span><span class="where">${esc(where)}</span>
+      html += item(`${glyph(t.kind, t)}<span class="name">${esc(t.name)}${noteOf(t)}</span><span class="where">${esc(where)}</span>
         <span class="st" style="color:var(--${l.ink || l.color})">${l.word}</span><kbd></kbd>`);
     }
     if (actions.length) html += `<div class="sec">Actions</div>`;
