@@ -53,6 +53,29 @@ func TestHookHandlerEscapedRef(t *testing.T) {
 	}
 }
 
+// Names that would read as path steps ("x/", ".", "..") reach their group
+// as the tab command escapes them, with no redirect.
+func TestHookHandlerDotRefs(t *testing.T) {
+	for _, name := range []string{"repo/", ".", "..", "a/../b", "v1.2"} {
+		m := newTestManager(t)
+		if _, err := m.CreateGroup(name, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(NewHookHandler(m, "tok"))
+		client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		req, _ := http.NewRequest(http.MethodPut, srv.URL+"/cli/tok/groups/"+escapeRef(name)+"/name", strings.NewReader(`{"name":"renamed"}`))
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		srv.Close()
+		if resp.StatusCode != http.StatusNoContent || m.Groups()[0].Name != "renamed" {
+			t.Errorf("%q: %d, groups %+v", name, resp.StatusCode, m.Groups())
+		}
+	}
+}
+
 // A known path with another method answers 405, an unknown path 404, and a
 // request without a required field 400 with its error in JSON: the page,
 // the hub and the tab commands look at nothing but the status and "error".
