@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
 
@@ -51,21 +50,22 @@ func (n *Notifier) Notify() {
 
 // Events streams snapshot() as server-sent events: once now, then on every
 // Notify, and every 20 s to keep the connection alive.
-func Events(c *gin.Context, n *Notifier, snapshot func() any) {
+func Events(w http.ResponseWriter, r *http.Request, n *Notifier, snapshot func() any) {
 	sub := n.subscribe()
 	defer n.unsubscribe(sub)
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	rc := http.NewResponseController(w)
 	ping := time.NewTicker(20 * time.Second)
 	defer ping.Stop()
 	for {
 		data, _ := json.Marshal(snapshot())
-		if _, err := c.Writer.Write(append(append([]byte("data: "), data...), '\n', '\n')); err != nil {
+		if _, err := w.Write(append(append([]byte("data: "), data...), '\n', '\n')); err != nil {
 			return
 		}
-		c.Writer.Flush()
+		_ = rc.Flush()
 		select {
-		case <-c.Request.Context().Done():
+		case <-r.Context().Done():
 			return
 		case <-sub:
 		case <-ping.C:
@@ -82,8 +82,8 @@ var upgrader = websocket.Upgrader{}
 // A browser holds at most six plain HTTP connections to one server, which
 // server-sent events count against and WebSockets don't: every window of
 // the page holds one of these.
-func WebSocket(c *gin.Context, n *Notifier, snapshot func() any) {
-	ws, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+func WebSocket(w http.ResponseWriter, r *http.Request, n *Notifier, snapshot func() any) {
+	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return // Upgrade has answered
 	}
@@ -118,14 +118,15 @@ func WebSocket(c *gin.Context, n *Notifier, snapshot func() any) {
 // progress first, then {"done": true} or {"error": …}.
 type Lines struct {
 	mu sync.Mutex
-	c  *gin.Context
+	w  http.ResponseWriter
+	rc *http.ResponseController
 }
 
 // NewLines starts the answer: 200, and JSON lines from here on.
-func NewLines(c *gin.Context) *Lines {
-	c.Header("Content-Type", "application/x-ndjson")
-	c.Status(http.StatusOK)
-	return &Lines{c: c}
+func NewLines(w http.ResponseWriter) *Lines {
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	return &Lines{w: w, rc: http.NewResponseController(w)}
 }
 
 // Send sends v as one line. A page that went away misses it; the work it
@@ -133,21 +134,21 @@ func NewLines(c *gin.Context) *Lines {
 func (l *Lines) Send(v any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	_ = json.NewEncoder(l.c.Writer).Encode(v)
-	l.c.Writer.Flush()
+	_ = json.NewEncoder(l.w).Encode(v)
+	_ = l.rc.Flush()
 }
 
 // End sends how the request ended.
 func (l *Lines) End(err error) {
 	if err != nil {
-		l.Send(gin.H{"error": err.Error()})
+		l.Send(map[string]any{"error": err.Error()})
 		return
 	}
-	l.Send(gin.H{"done": true})
+	l.Send(map[string]any{"done": true})
 }
 
 // Write sends output as it comes, as {"out": …}.
 func (l *Lines) Write(p []byte) (int, error) {
-	l.Send(gin.H{"out": string(p)})
+	l.Send(map[string]any{"out": string(p)})
 	return len(p), nil
 }

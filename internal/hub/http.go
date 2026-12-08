@@ -2,15 +2,18 @@ package hub
 
 import (
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"runtime"
+	"runtime/debug"
 	"strings"
 
 	"github.com/askolesov/claude-mux/internal/stream"
-	"github.com/gin-gonic/gin"
 )
 
 // handler serves the hub's API, over its Hub; the page reaches it from this
@@ -32,80 +35,133 @@ const KeyHeader = "X-Claude-Mux-Key"
 // none for nil.
 func (h *Hub) Handler(key string, d *Desktop) http.Handler {
 	hh := handler{hub: h, key: key, desktop: d}
-	gin.SetMode(gin.ReleaseMode)
-	r := gin.New()
-	r.Use(gin.Recovery(), localOnly)
+	mux := http.NewServeMux()
+	for _, rt := range hh.routes() {
+		mux.Handle(rt.pattern, rt.handler)
+	}
+	return recoverPanics(localOnly(mux))
+}
 
+// route is one of the hub's routes: a ServeMux pattern and what serves it.
+type route struct {
+	pattern string
+	handler http.Handler
+}
+
+// routes lists every route of the hub, each with the checks it needs.
+func (hh handler) routes() []route {
 	web, _ := fs.Sub(webFS, "web") // a fixed path in the embedded files: can't fail
 	vendor, _ := fs.Sub(web, "vendor")
-	r.GET("/", func(c *gin.Context) { c.FileFromFS("/", http.FS(web)) })
-	r.StaticFileFS("/app.js", "app.js", http.FS(web))
-	r.StaticFileFS("/style.css", "style.css", http.FS(web))
-	r.StaticFS("/vendor", http.FS(vendor))
+	files := http.FileServerFS(web)
+	keyed := func(pattern string, f http.HandlerFunc) route { return route{pattern, hh.keyed(f)} }
+	desktop := func(pattern string, f http.HandlerFunc) route { return route{pattern, hh.keyed(hh.hasDesktop(f))} }
+	return []route{
+		{"GET /{$}", files},
+		{"GET /app.js", files},
+		{"GET /style.css", files},
+		{"GET /vendor/", http.StripPrefix("/vendor", http.FileServerFS(vendor))},
 
-	hub := r.Group("/hub", hh.keyed)
-	hub.GET("/ws", hh.state)
-	hub.GET("/info", hh.info)
-	hub.POST("/open-log", hh.openLog)
-	hub.POST("/pick-folder", hh.pickFolder)
-	hub.GET("/targets/:kind", hh.targets)
-	hub.POST("/environments", hh.addEnv)
-	hub.PUT("/environments/order", hh.reorderEnvs)
-	hub.POST("/environments/:id/reconnect", hh.reconnectEnv)
-	hub.PUT("/environments/:id", hh.renameEnv)
-	hub.DELETE("/environments/:id", hh.removeEnv)
-	hub.PUT("/settings", hh.setSettings)
-	hub.POST("/update/check", hh.checkUpdate)
-	hub.POST("/update/install", hh.install)
-	hub.POST("/update/seen", hh.seenWhatsNew)
-	hub.POST("/browse", hh.browse)
-	desktop := hub.Group("/desktop", hh.hasDesktop)
-	desktop.POST("/notify", hh.notify)
-	desktop.POST("/open", hh.openLink)
-	desktop.POST("/paths", hh.filePaths)
-	desktop.POST("/badge", hh.badge)
-	desktop.POST("/window", hh.newWindow)
-	desktop.POST("/raise", hh.raise)
+		keyed("GET /hub/ws", hh.state),
+		keyed("GET /hub/info", hh.info),
+		keyed("POST /hub/open-log", hh.openLog),
+		keyed("POST /hub/pick-folder", hh.pickFolder),
+		keyed("GET /hub/targets/{kind}", hh.targets),
+		keyed("POST /hub/environments", hh.addEnv),
+		keyed("PUT /hub/environments/order", hh.reorderEnvs),
+		keyed("POST /hub/environments/{id}/reconnect", hh.reconnectEnv),
+		keyed("PUT /hub/environments/{id}", hh.renameEnv),
+		keyed("DELETE /hub/environments/{id}", hh.removeEnv),
+		keyed("PUT /hub/settings", hh.setSettings),
+		keyed("POST /hub/update/check", hh.checkUpdate),
+		keyed("POST /hub/update/install", hh.install),
+		keyed("POST /hub/update/seen", hh.seenWhatsNew),
+		keyed("POST /hub/browse", hh.browse),
+		desktop("POST /hub/desktop/notify", hh.notify),
+		desktop("POST /hub/desktop/open", hh.openLink),
+		desktop("POST /hub/desktop/paths", hh.filePaths),
+		desktop("POST /hub/desktop/badge", hh.badge),
+		desktop("POST /hub/desktop/window", hh.newWindow),
+		desktop("POST /hub/desktop/raise", hh.raise),
 
-	r.Any("/env/:id/*path", hh.keyed, hh.toEnv)
-	return r
+		keyed("/env/{id}/{path...}", hh.toEnv),
+	}
+}
+
+// recoverPanics answers 500 to a request whose handler panicked, and logs
+// the panic with its stack: to hub.log, when the hub was started from
+// Finder or Explorer.
+func recoverPanics(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			p := recover()
+			if p == nil {
+				return
+			}
+			if p == http.ErrAbortHandler { //nolint:errorlint // a sentinel net/http panics with, never wrapped
+				panic(p)
+			}
+			log.Printf("claude-mux: panic serving %s %s: %v\n%s", r.Method, r.URL.Path, p, debug.Stack())
+			w.WriteHeader(http.StatusInternalServerError)
+		}()
+		next.ServeHTTP(w, r)
+	})
 }
 
 // bind reads the request's JSON body into v, or answers 400 and says so.
-func bind(c *gin.Context, v any) bool {
-	if err := c.ShouldBindJSON(v); err != nil {
-		respond(c, nil, err)
+func bind(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		respond(w, nil, err)
 		return false
 	}
 	return true
 }
 
+// check answers 400 with msg unless ok: a field the request must have.
+func check(w http.ResponseWriter, ok bool, msg string) bool {
+	if !ok {
+		respond(w, nil, errors.New(msg))
+	}
+	return ok
+}
+
 // respond writes v, or maps err to its status, as the backend's API does.
-func respond(c *gin.Context, v any, err error) {
+func respond(w http.ResponseWriter, v any, err error) {
 	switch {
 	case errors.Is(err, errNoEnv):
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 	case err != nil:
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case v == nil:
-		c.Status(http.StatusNoContent)
+		w.WriteHeader(http.StatusNoContent)
 	default:
-		c.JSON(http.StatusOK, v)
+		writeJSON(w, http.StatusOK, v)
 	}
+}
+
+// writeJSON answers status with v as JSON.
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(data)
 }
 
 // state streams everything the page shows over a WebSocket, on every
 // change: the environments with each backend's own state, what this
 // machine can add, the update state and the settings.
-func (hh handler) state(c *gin.Context) {
+func (hh handler) state(w http.ResponseWriter, r *http.Request) {
 	h := hh.hub
-	stream.WebSocket(c, &h.changes, func() any {
+	stream.WebSocket(w, r, &h.changes, func() any {
 		envs := h.list()
 		views := make([]EnvView, 0, len(envs))
 		for _, e := range envs {
 			views = append(views, e.View())
 		}
-		return gin.H{"version": h.version, "platform": runtime.GOOS + "-" + runtime.GOARCH,
+		return map[string]any{"version": h.version, "platform": runtime.GOOS + "-" + runtime.GOARCH,
 			"kinds": h.connectors.Kinds(), "stateDir": h.stateDir,
 			"envs": views, "update": h.updates.View(), "settings": h.st.get().Settings,
 			"desktop": hh.desktop != nil}
@@ -116,194 +172,204 @@ func (hh handler) state(c *gin.Context) {
 // its own to do what the page's desktop requests ask: a second start asks
 // it before showing this hub's page, in a window or the browser, instead of
 // starting its own.
-func (hh handler) info(c *gin.Context) {
-	respond(c, gin.H{"version": hh.hub.version, "desktop": hh.desktop != nil}, nil)
+func (hh handler) info(w http.ResponseWriter, r *http.Request) {
+	respond(w, map[string]any{"version": hh.hub.version, "desktop": hh.desktop != nil}, nil)
 }
 
-func (hh handler) openLog(c *gin.Context) { respond(c, nil, openLog(hh.hub.stateDir)) }
+func (hh handler) openLog(w http.ResponseWriter, r *http.Request) {
+	respond(w, nil, openLog(hh.hub.stateDir))
+}
 
 // pickFolder shows this machine's folder picker, for the local New tab.
-func (hh handler) pickFolder(c *gin.Context) {
+func (hh handler) pickFolder(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Start string `json:"start"`
 	}
-	if !bind(c, &req) {
+	if !bind(w, r, &req) {
 		return
 	}
-	path, err := pickFolder(c.Request.Context(), req.Start)
-	respond(c, gin.H{"path": path}, err)
+	path, err := pickFolder(r.Context(), req.Start)
+	respond(w, map[string]any{"path": path}, err)
 }
 
-func (hh handler) targets(c *gin.Context) {
-	respond(c, hh.hub.connectors.Targets(Kind(c.Param("kind"))), nil)
+func (hh handler) targets(w http.ResponseWriter, r *http.Request) {
+	respond(w, hh.hub.connectors.Targets(Kind(r.PathValue("kind"))), nil)
 }
 
-func (hh handler) addEnv(c *gin.Context) {
+func (hh handler) addEnv(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name   string `json:"name"`
-		Kind   Kind   `json:"kind" binding:"required"`
-		Target string `json:"target" binding:"required"`
+		Kind   Kind   `json:"kind"`
+		Target string `json:"target"`
 	}
-	if bind(c, &req) {
-		respond(c, nil, hh.hub.Add(req.Name, req.Kind, req.Target))
+	if bind(w, r, &req) && check(w, req.Kind != "", "kind is required") && check(w, req.Target != "", "target is required") {
+		respond(w, nil, hh.hub.Add(req.Name, req.Kind, req.Target))
 	}
 }
 
-func (hh handler) reorderEnvs(c *gin.Context) {
+func (hh handler) reorderEnvs(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		IDs []string `json:"ids" binding:"required"`
+		IDs []string `json:"ids"`
 	}
-	if bind(c, &req) {
-		respond(c, nil, hh.hub.Reorder(req.IDs))
+	if bind(w, r, &req) && check(w, req.IDs != nil, "ids is required") {
+		respond(w, nil, hh.hub.Reorder(req.IDs))
 	}
 }
 
-func (hh handler) reconnectEnv(c *gin.Context) { respond(c, nil, hh.hub.Reconnect(c.Param("id"))) }
+func (hh handler) reconnectEnv(w http.ResponseWriter, r *http.Request) {
+	respond(w, nil, hh.hub.Reconnect(r.PathValue("id")))
+}
 
-func (hh handler) renameEnv(c *gin.Context) {
+func (hh handler) renameEnv(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"name" binding:"required"`
+		Name string `json:"name"`
 	}
-	if bind(c, &req) {
-		respond(c, nil, hh.hub.Rename(c.Param("id"), req.Name))
+	if bind(w, r, &req) && check(w, req.Name != "", "name is required") {
+		respond(w, nil, hh.hub.Rename(r.PathValue("id"), req.Name))
 	}
 }
 
-func (hh handler) removeEnv(c *gin.Context) { respond(c, nil, hh.hub.Remove(c.Param("id"))) }
+func (hh handler) removeEnv(w http.ResponseWriter, r *http.Request) {
+	respond(w, nil, hh.hub.Remove(r.PathValue("id")))
+}
 
 // setSettings changes the settings the body names (Hub.SetSettings).
-func (hh handler) setSettings(c *gin.Context) {
-	patch, err := c.GetRawData()
+func (hh handler) setSettings(w http.ResponseWriter, r *http.Request) {
+	patch, err := io.ReadAll(r.Body)
 	if err == nil {
 		err = hh.hub.SetSettings(patch)
 	}
-	respond(c, nil, err)
+	respond(w, nil, err)
 }
 
-func (hh handler) checkUpdate(c *gin.Context) {
-	respond(c, nil, hh.hub.updates.Check(c.Request.Context()))
+func (hh handler) checkUpdate(w http.ResponseWriter, r *http.Request) {
+	respond(w, nil, hh.hub.updates.Check(r.Context()))
 }
 
 // install restarts the hub on a release of the channel: newer (an update)
 // or older (going back), streaming its progress ({"step": …}). It goes on
 // if the page goes away.
-func (hh handler) install(c *gin.Context) {
+func (hh handler) install(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Version string `json:"version" binding:"required"`
+		Version string `json:"version"`
 	}
-	if !bind(c, &req) {
+	if !bind(w, r, &req) || !check(w, req.Version != "", "version is required") {
 		return
 	}
-	out := stream.NewLines(c)
-	out.End(hh.hub.updates.Install(req.Version, func(step string) { out.Send(gin.H{"step": step}) }))
+	out := stream.NewLines(w)
+	out.End(hh.hub.updates.Install(req.Version, func(step string) { out.Send(map[string]any{"step": step}) }))
 }
 
 // seenWhatsNew notes that What's new was shown, so no window shows it again.
-func (hh handler) seenWhatsNew(c *gin.Context) {
+func (hh handler) seenWhatsNew(w http.ResponseWriter, r *http.Request) {
 	hh.hub.updates.SeenWhatsNew()
-	respond(c, nil, nil)
+	respond(w, nil, nil)
 }
 
 // browse answers where a browser tab shows an address of its environment
 // (env, its id): the address on the page proxy for its origin (browse.go),
 // on a new one for a hard reload (fresh).
-func (hh handler) browse(c *gin.Context) {
+func (hh handler) browse(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Env   string `json:"env" binding:"required"`
-		URL   string `json:"url" binding:"required"`
+		Env   string `json:"env"`
+		URL   string `json:"url"`
 		Fresh bool   `json:"fresh"`
 	}
-	if !bind(c, &req) {
+	if !bind(w, r, &req) || !check(w, req.Env != "", "env is required") || !check(w, req.URL != "", "url is required") {
 		return
 	}
 	e := hh.hub.env(req.Env)
 	if e == nil {
-		respond(c, nil, errNoEnv)
+		respond(w, nil, errNoEnv)
 		return
 	}
 	u, err := hh.hub.pages.open(e, req.URL, req.Fresh)
-	respond(c, gin.H{"url": u}, err)
+	respond(w, map[string]any{"url": u}, err)
 }
 
 // hasDesktop turns away the window's own requests (/hub/desktop) when
 // there is no window: the page in the browser uses the browser's own.
-func (hh handler) hasDesktop(c *gin.Context) {
-	if hh.desktop == nil {
-		c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "no window of claude-mux's own here"})
+func (hh handler) hasDesktop(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if hh.desktop == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no window of claude-mux's own here"})
+			return
+		}
+		next(w, r)
 	}
 }
 
 // notify posts a notification for the page: the app's web view has no
 // Notification API of its own.
-func (hh handler) notify(c *gin.Context) {
+func (hh handler) notify(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Title string `json:"title" binding:"required"`
+		Title string `json:"title"`
 		Body  string `json:"body"`
 	}
-	if bind(c, &req) {
+	if bind(w, r, &req) && check(w, req.Title != "", "title is required") {
 		hh.desktop.Notify(req.Title, req.Body)
-		respond(c, nil, nil)
+		respond(w, nil, nil)
 	}
 }
 
 // openLink opens a link clicked in a terminal, or a browser tab's page, in
 // the default browser: the window's web view opens no windows of its own.
-func (hh handler) openLink(c *gin.Context) {
+func (hh handler) openLink(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		URL string `json:"url" binding:"required"`
+		URL string `json:"url"`
 	}
-	if bind(c, &req) {
-		respond(c, nil, hh.desktop.Open(req.URL))
+	if bind(w, r, &req) && check(w, req.URL != "", "url is required") {
+		respond(w, nil, hh.desktop.Open(req.URL))
 	}
 }
 
 // filePaths gives the paths of the files just dropped on the window or
 // copied, which a web page never learns: a local tab then gets the files
 // where they are.
-func (hh handler) filePaths(c *gin.Context) {
+func (hh handler) filePaths(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		From string `json:"from" binding:"required,oneof=drag clipboard"`
+		From string `json:"from"`
 	}
-	if bind(c, &req) {
-		respond(c, gin.H{"paths": hh.desktop.Paths(req.From)}, nil)
+	if bind(w, r, &req) && check(w, req.From == "drag" || req.From == "clipboard", "from must be drag or clipboard") {
+		respond(w, map[string]any{"paths": hh.desktop.Paths(req.From)}, nil)
 	}
 }
 
 // badge sets the Dock icon's badge: the count of tabs that wait, or "".
-func (hh handler) badge(c *gin.Context) {
+func (hh handler) badge(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Label string `json:"label"`
 	}
-	if bind(c, &req) {
+	if bind(w, r, &req) {
 		hh.desktop.Badge(req.Label)
-		respond(c, nil, nil)
+		respond(w, nil, nil)
 	}
 }
 
 // newWindow opens another window of the app's own on this hub.
-func (hh handler) newWindow(c *gin.Context) {
+func (hh handler) newWindow(w http.ResponseWriter, r *http.Request) {
 	hh.desktop.NewWindow()
-	respond(c, nil, nil)
+	respond(w, nil, nil)
 }
 
 // raise brings the app and its windows to the front, for a page that was
 // asked to show a tab (`tab activate`).
-func (hh handler) raise(c *gin.Context) {
+func (hh handler) raise(w http.ResponseWriter, r *http.Request) {
 	hh.desktop.Raise()
-	respond(c, nil, nil)
+	respond(w, nil, nil)
 }
 
 // toEnv forwards a request to an environment's backend, with
 // /env/<id> cut from its path.
-func (hh handler) toEnv(c *gin.Context) {
-	e := hh.hub.env(c.Param("id"))
+func (hh handler) toEnv(w http.ResponseWriter, r *http.Request) {
+	e := hh.hub.env(r.PathValue("id"))
 	if e == nil {
-		respond(c, nil, errNoEnv)
+		respond(w, nil, errNoEnv)
 		return
 	}
-	c.Request.URL.Path = c.Param("path")
-	c.Request.URL.RawPath = ""
-	e.ServeHTTP(c.Writer, c.Request)
+	r.URL.Path = "/" + r.PathValue("path")
+	r.URL.RawPath = ""
+	e.ServeHTTP(w, r)
 }
 
 // localOnly turns away requests that didn't come from this machine's own
@@ -313,24 +379,26 @@ func (hh handler) toEnv(c *gin.Context) {
 // could otherwise lay it, with the window's key, invisibly over a decoy and
 // have a click and some typing land in a terminal. The page's own CSP is a
 // meta tag, which can't say frame-ancestors.
-func localOnly(c *gin.Context) {
-	c.Header("Content-Security-Policy", "frame-ancestors 'none'")
-	c.Header("X-Frame-Options", "DENY")
-	host, _, err := net.SplitHostPort(c.Request.Host)
-	if err != nil || (host != "127.0.0.1" && host != "localhost") {
-		c.AbortWithStatus(http.StatusForbidden)
-		return
-	}
-	if o := c.GetHeader("Origin"); o != "" && o != "http://"+c.Request.Host {
-		c.AbortWithStatus(http.StatusForbidden)
-		return
-	}
-	if c.Request.Method != http.MethodGet && c.Request.ContentLength > 0 &&
-		!strings.HasPrefix(c.ContentType(), "application/json") {
-		c.AbortWithStatus(http.StatusUnsupportedMediaType)
-		return
-	}
-	c.Next()
+func localOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		w.Header().Set("X-Frame-Options", "DENY")
+		host, _, err := net.SplitHostPort(r.Host)
+		if err != nil || (host != "127.0.0.1" && host != "localhost") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.ContentLength > 0 &&
+			!strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			w.WriteHeader(http.StatusUnsupportedMediaType)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // keyed turns away a request without the hub's key, the secret of this start
@@ -340,22 +408,23 @@ func localOnly(c *gin.Context) {
 // 127.0.0.1 and send no Origin, and the API starts processes. The key is
 // taken out of the request once checked, so it reaches no backend and no
 // log.
-func (hh handler) keyed(c *gin.Context) {
-	r := c.Request
-	got := r.Header.Get(KeyHeader)
-	q := r.URL.Query()
-	if got == "" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-		got = q.Get("key")
-	}
-	if hh.key == "" || subtle.ConstantTimeCompare([]byte(got), []byte(hh.key)) != 1 {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "no key: open claude-mux again"})
-		return
-	}
-	r.Header.Del(KeyHeader)
-	if q.Has("key") {
-		q.Del("key")
-		r.URL.RawQuery = q.Encode()
-		r.RequestURI = r.URL.RequestURI()
-	}
-	c.Next()
+func (hh handler) keyed(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got := r.Header.Get(KeyHeader)
+		q := r.URL.Query()
+		if got == "" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			got = q.Get("key")
+		}
+		if hh.key == "" || subtle.ConstantTimeCompare([]byte(got), []byte(hh.key)) != 1 {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "no key: open claude-mux again"})
+			return
+		}
+		r.Header.Del(KeyHeader)
+		if q.Has("key") {
+			q.Del("key")
+			r.URL.RawQuery = q.Encode()
+			r.RequestURI = r.URL.RequestURI()
+		}
+		next.ServeHTTP(w, r)
+	})
 }

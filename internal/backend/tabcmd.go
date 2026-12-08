@@ -165,12 +165,12 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 		if len(rest) != 1 {
 			return errors.New("usage: tab close TAB")
 		}
-		return c.call(http.MethodDelete, "/tabs/"+url.PathEscape(c.ref(rest[0])), nil, nil)
+		return c.call(http.MethodDelete, "/tabs/"+escapeRef(c.ref(rest[0])), nil, nil)
 	case "rename":
 		if len(rest) != 2 {
 			return errors.New("usage: tab rename TAB NAME")
 		}
-		return c.call(http.MethodPut, "/tabs/"+url.PathEscape(c.ref(rest[0]))+"/name", map[string]any{"name": rest[1]}, nil)
+		return c.call(http.MethodPut, "/tabs/"+escapeRef(c.ref(rest[0]))+"/name", map[string]any{"name": rest[1]}, nil)
 	case "send":
 		fs := flag.NewFlagSet("tab send", flag.ContinueOnError)
 		noEnter := fs.Bool("no-enter", false, "type the text without pressing Enter")
@@ -182,7 +182,7 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 			return errors.New("usage: tab send TAB TEXT [--no-enter]")
 		}
 		text := strings.Join(pos[1:], " ")
-		return c.call(http.MethodPost, "/tabs/"+url.PathEscape(c.ref(pos[0]))+"/send", map[string]any{"text": text, "enter": !*noEnter}, nil)
+		return c.call(http.MethodPost, "/tabs/"+escapeRef(c.ref(pos[0]))+"/send", map[string]any{"text": text, "enter": !*noEnter}, nil)
 	case "info":
 		fs := flag.NewFlagSet("tab info", flag.ContinueOnError)
 		asJSON := fs.Bool("json", false, "print JSON")
@@ -198,7 +198,7 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 			ref = c.ref(pos[0])
 		}
 		var v TabInfo
-		if err := c.call(http.MethodGet, "/tabs/"+url.PathEscape(ref), nil, &v); err != nil {
+		if err := c.call(http.MethodGet, "/tabs/"+escapeRef(ref), nil, &v); err != nil {
 			return err
 		}
 		if *asJSON {
@@ -213,7 +213,7 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 			return errors.New(`usage: tab note TAB TEXT ("" clears it)`)
 		}
 		note := strings.Join(rest[1:], " ")
-		return c.call(http.MethodPut, "/tabs/"+url.PathEscape(c.ref(rest[0]))+"/note", map[string]any{"note": note}, nil)
+		return c.call(http.MethodPut, "/tabs/"+escapeRef(c.ref(rest[0]))+"/note", map[string]any{"note": note}, nil)
 	case "move":
 		fs := flag.NewFlagSet("tab move", flag.ContinueOnError)
 		group := fs.String("group", "", "into this group")
@@ -228,7 +228,7 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 			return errors.New("usage: tab move TAB|GROUP [--group GROUP | --top] [--before REF | --after REF]")
 		}
 		body := map[string]any{"group": *group, "top": *top, "before": c.ref2(*before), "after": c.ref2(*after)}
-		return c.call(http.MethodPut, "/tabs/"+url.PathEscape(c.ref(pos[0]))+"/place", body, nil)
+		return c.call(http.MethodPut, "/tabs/"+escapeRef(c.ref(pos[0]))+"/place", body, nil)
 	case "set":
 		fs := flag.NewFlagSet("tab set", flag.ContinueOnError)
 		var p SettingsPatch
@@ -253,17 +253,17 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 			on := *msgOn
 			p.MessageOn = &on
 		}
-		return c.call(http.MethodPut, "/tabs/"+url.PathEscape(c.ref(pos[0]))+"/settings", p, nil)
+		return c.call(http.MethodPut, "/tabs/"+escapeRef(c.ref(pos[0]))+"/settings", p, nil)
 	case "restart":
 		if len(rest) != 1 {
 			return errors.New("usage: tab restart TAB")
 		}
-		return c.call(http.MethodPost, "/tabs/"+url.PathEscape(c.ref(rest[0]))+"/restart", nil, nil)
+		return c.call(http.MethodPost, "/tabs/"+escapeRef(c.ref(rest[0]))+"/restart", nil, nil)
 	case "activate":
 		if len(rest) != 1 {
 			return errors.New("usage: tab activate TAB")
 		}
-		return c.call(http.MethodPost, "/tabs/"+url.PathEscape(c.ref(rest[0]))+"/activate", nil, nil)
+		return c.call(http.MethodPost, "/tabs/"+escapeRef(c.ref(rest[0]))+"/activate", nil, nil)
 	case "group":
 		return c.group(rest, out)
 	case "screen":
@@ -276,7 +276,7 @@ func (c *tabClient) run(args []string, out io.Writer) error {
 		if len(pos) != 1 {
 			return errors.New("usage: tab screen TAB [--lines N]")
 		}
-		res, err := c.http.Get(c.base + "/tabs/" + url.PathEscape(c.ref(pos[0])) + fmt.Sprintf("/screen?lines=%d", *lines))
+		res, err := c.http.Get(c.base + "/tabs/" + escapeRef(c.ref(pos[0])) + fmt.Sprintf("/screen?lines=%d", *lines))
 		if err != nil {
 			return err
 		}
@@ -327,12 +327,12 @@ func (c *tabClient) group(args []string, out io.Writer) error {
 		if len(rest) != 2 {
 			return errors.New("usage: tab group rename GROUP NAME")
 		}
-		return c.call(http.MethodPut, "/groups/"+url.PathEscape(rest[0])+"/name", map[string]any{"name": rest[1]}, nil)
+		return c.call(http.MethodPut, "/groups/"+escapeRef(rest[0])+"/name", map[string]any{"name": rest[1]}, nil)
 	case "delete", "rm":
 		if len(rest) != 1 {
 			return errors.New("usage: tab group delete GROUP")
 		}
-		return c.call(http.MethodDelete, "/groups/"+url.PathEscape(rest[0]), nil, nil)
+		return c.call(http.MethodDelete, "/groups/"+escapeRef(rest[0]), nil, nil)
 	}
 	return fmt.Errorf("no command \"group %s\"; see `tab --help`", cmd)
 }
@@ -491,4 +491,11 @@ func printTree(out io.Writer, tree TreeView, self string) {
 		}
 	}
 	walk("", 0)
+}
+
+// escapeRef is a tab's or group's ref as one path segment: escaped, dots
+// too, so that a name like "." or ".." never reads as a step up the path,
+// which the hook port's router would clean away and redirect.
+func escapeRef(ref string) string {
+	return strings.ReplaceAll(url.PathEscape(ref), ".", "%2E")
 }
