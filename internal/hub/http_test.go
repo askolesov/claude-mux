@@ -554,3 +554,33 @@ func TestStateStream(t *testing.T) {
 		_ = res.Body.Close()
 	}
 }
+
+// A known path with another method answers 405, an unknown one 404, both
+// still unframeable; the page looks at nothing but the status and "error".
+func TestWrongMethod(t *testing.T) {
+	h, err := New(t.TempDir(), Backends{}, Connectors{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := withKey(h)
+	for _, c := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodPost, "/hub/info", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/hub/environments", http.StatusMethodNotAllowed},
+		{http.MethodDelete, "/app.js", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/hub/nothing", http.StatusNotFound},
+		{http.MethodGet, "/nothing", http.StatusNotFound},
+		{http.MethodGet, "/vendor/nothing.js", http.StatusNotFound},
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(c.method, "http://127.0.0.1:7777"+c.path, nil))
+		if rec.Code != c.want {
+			t.Errorf("%s %s: %d, want %d", c.method, c.path, rec.Code, c.want)
+		}
+		if rec.Header().Get("X-Frame-Options") != "DENY" {
+			t.Errorf("%s %s: frameable", c.method, c.path)
+		}
+	}
+}
