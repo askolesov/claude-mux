@@ -13,7 +13,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/hashicorp/yamux"
 )
@@ -30,9 +29,18 @@ func withKey(h *Hub) http.Handler {
 	})
 }
 
-// routePath fills a route's parameters in.
-func routePath(route string) string {
-	return strings.NewReplacer(":id", "local", ":kind", "ssh", "*path", "api/state", "*filepath", "xterm.js").Replace(route)
+// routeRequests are requests for a route, its parameters filled in: one
+// per method for a route that takes any.
+func routeRequests(pattern string) (methods []string, path string) {
+	method, path, ok := strings.Cut(pattern, " ")
+	if !ok {
+		path, method = pattern, ""
+	}
+	path = strings.NewReplacer("{id}", "local", "{kind}", "ssh", "{path...}", "api/state", "{$}", "").Replace(path)
+	if method == "" {
+		return []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions}, path
+	}
+	return []string{method}, path
 }
 
 // Every route but the page's own files refuses a request without the key,
@@ -43,17 +51,18 @@ func TestKeyed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public := map[string]bool{"/": true, "/app.js": true, "/style.css": true, "/vendor/*filepath": true}
-	routes := h.Handler(testKey, nil).(*gin.Engine).Routes()
+	public := map[string]bool{"GET /{$}": true, "GET /app.js": true, "GET /style.css": true, "GET /vendor/": true}
+	routes := handler{hub: h, key: testKey}.routes()
 	if len(routes) < 20 {
 		t.Fatalf("only %d routes", len(routes))
 	}
 	for _, key := range []string{testKey, ""} {
 		handler := h.Handler(key, nil)
 		for _, rt := range routes {
-			if public[rt.Path] {
+			if public[rt.pattern] {
 				continue
 			}
+			methods, path := routeRequests(rt.pattern)
 			for name, set := range map[string]func(*http.Request){
 				"no key":           func(*http.Request) {},
 				"another key":      func(r *http.Request) { r.Header.Set(KeyHeader, "K3Y") },
@@ -64,12 +73,14 @@ func TestKeyed(t *testing.T) {
 					r.URL.RawQuery = "key=K3Y"
 				},
 			} {
-				req := httptest.NewRequest(rt.Method, "http://127.0.0.1:7777"+routePath(rt.Path), nil)
-				set(req)
-				rec := httptest.NewRecorder()
-				handler.ServeHTTP(rec, req)
-				if rec.Code != http.StatusForbidden {
-					t.Errorf("hub key %q: %s %s, %s: %d", key, rt.Method, rt.Path, name, rec.Code)
+				for _, method := range methods {
+					req := httptest.NewRequest(method, "http://127.0.0.1:7777"+path, nil)
+					set(req)
+					rec := httptest.NewRecorder()
+					handler.ServeHTTP(rec, req)
+					if rec.Code != http.StatusForbidden {
+						t.Errorf("hub key %q: %s %s, %s: %d", key, method, path, name, rec.Code)
+					}
 				}
 			}
 		}

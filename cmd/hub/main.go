@@ -27,7 +27,6 @@ import (
 	"github.com/askolesov/claude-mux/internal/hub"
 	"github.com/askolesov/claude-mux/internal/lockfile"
 	"github.com/askolesov/claude-mux/internal/sysproc"
-	"github.com/gin-gonic/gin"
 )
 
 // version is the release tag, set by the release build; a release hub
@@ -277,7 +276,7 @@ func removePageFiles(dir string) {
 // logToFile sends the hub's output, and its backends', to a file: a program
 // started from Finder or Explorer has nowhere else to put it. Its fd 2 is
 // /dev/null, so the file also takes what doesn't go through os.Stderr: a
-// crash of the Go runtime, and gin's own (a handler's panic).
+// crash of the Go runtime. A handler's panic goes through log.
 func logToFile(path string) {
 	f, err := createLog(path)
 	if err != nil {
@@ -285,8 +284,6 @@ func logToFile(path string) {
 	}
 	os.Stderr = f
 	log.SetOutput(f)
-	gin.DefaultWriter = f
-	gin.DefaultErrorWriter = f
 	_ = debug.SetCrashOutput(f, debug.CrashOptions{})
 }
 

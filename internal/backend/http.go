@@ -5,11 +5,12 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
+	"runtime/debug"
 	"strings"
 
 	"github.com/askolesov/claude-mux/internal/stream"
-	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
 
@@ -26,87 +27,121 @@ type Handler struct {
 // backend's stdio, so it trusts every request; the hub checks them.
 func NewHandler(m *Manager) http.Handler {
 	h := &Handler{m: m}
-	gin.SetMode(gin.ReleaseMode)
-	r := gin.New()
-	r.Use(gin.Recovery())
-
-	api := r.Group("/api")
-	api.GET("/state", h.state)
-	api.GET("/events", h.events)
-	api.POST("/sessions", h.create)
-	api.PUT("/sessions/:id", h.configure)
-	api.PUT("/sessions/:id/name", h.rename)
-	api.DELETE("/sessions/:id", h.close)
-	api.POST("/sessions/:id/start", h.start)
-	api.POST("/sessions/:id/restart", h.restart)
-	api.POST("/sessions/:id/seen", h.seen)
-	api.GET("/sessions/:id/term", h.term)
-	api.POST("/sessions/:id/files", h.saveFile)
-	api.POST("/groups", h.createGroup)
-	api.PUT("/groups/:id", h.renameGroup)
-	api.DELETE("/groups/:id", h.deleteGroup)
-	api.PUT("/nodes/:id/place", h.move)
-	api.GET("/dirs", h.dirs)
-	api.GET("/dial", h.dial)
-	api.PUT("/global-message", h.setGlobalMessage)
-	api.POST("/claude/check", h.checkClaude)
-	api.POST("/claude/install", h.installClaude)
-	return r
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/state", h.state)
+	mux.HandleFunc("GET /api/events", h.events)
+	mux.HandleFunc("POST /api/sessions", h.create)
+	mux.HandleFunc("PUT /api/sessions/{id}", h.configure)
+	mux.HandleFunc("PUT /api/sessions/{id}/name", h.rename)
+	mux.HandleFunc("DELETE /api/sessions/{id}", h.close)
+	mux.HandleFunc("POST /api/sessions/{id}/start", h.start)
+	mux.HandleFunc("POST /api/sessions/{id}/restart", h.restart)
+	mux.HandleFunc("POST /api/sessions/{id}/seen", h.seen)
+	mux.HandleFunc("GET /api/sessions/{id}/term", h.term)
+	mux.HandleFunc("POST /api/sessions/{id}/files", h.saveFile)
+	mux.HandleFunc("POST /api/groups", h.createGroup)
+	mux.HandleFunc("PUT /api/groups/{id}", h.renameGroup)
+	mux.HandleFunc("DELETE /api/groups/{id}", h.deleteGroup)
+	mux.HandleFunc("PUT /api/nodes/{id}/place", h.move)
+	mux.HandleFunc("GET /api/dirs", h.dirs)
+	mux.HandleFunc("GET /api/dial", h.dial)
+	mux.HandleFunc("PUT /api/global-message", h.setGlobalMessage)
+	mux.HandleFunc("POST /api/claude/check", h.checkClaude)
+	mux.HandleFunc("POST /api/claude/install", h.installClaude)
+	return recoverPanics(mux)
 }
 
 // NewHookHandler serves the hook port: claude's hooks post here, through
 // `claude-mux-backend hook`. The token, new on every start, keeps other users
-// of a shared host from posting statuses.
+// of a shared host from posting statuses. The mux routes on the escaped
+// path, so a tab or group named "org/repo" (sent as org%2Frepo) is one path
+// segment; the parameter comes back unescaped.
 func NewHookHandler(m *Manager, token string) http.Handler {
-	gin.SetMode(gin.ReleaseMode)
-	r := gin.New()
-	// Route on the escaped path, so a tab or group named "org/repo" (sent as
-	// org%2Frepo) is one path segment; the parameter comes back unescaped.
-	r.UseRawPath, r.UnescapePathValues = true, true
-	r.Use(gin.Recovery())
-	r.POST("/hook/:token/:id", tokenOnly(token), func(c *gin.Context) {
+	mux := http.NewServeMux()
+	mux.Handle("POST /hook/{token}/{id}", tokenOnly(token, func(w http.ResponseWriter, r *http.Request) {
 		var p HookPayload
-		if !bind(c, &p) {
+		if !bind(w, r, &p) {
 			return
 		}
-		respond(c, nil, m.ApplyHook(c.Param("id"), p))
-	})
-	cliRoutes(r, m, token)
-	return r
+		respond(w, nil, m.ApplyHook(r.PathValue("id"), p))
+	}))
+	cliRoutes(mux, m, token)
+	return recoverPanics(mux)
 }
 
-// tokenOnly refuses a request on the hook port whose :token isn't the
+// tokenOnly refuses a request on the hook port whose {token} isn't the
 // port's, comparing in constant time so that the time taken tells nothing
 // of the token.
-func tokenOnly(token string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if subtle.ConstantTimeCompare([]byte(c.Param("token")), []byte(token)) != 1 {
-			c.AbortWithStatus(http.StatusForbidden)
+func tokenOnly(token string, next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(r.PathValue("token")), []byte(token)) != 1 {
+			w.WriteHeader(http.StatusForbidden)
+			return
 		}
-	}
+		next(w, r)
+	})
+}
+
+// recoverPanics answers 500 to a request whose handler panicked, and logs
+// the panic with its stack.
+func recoverPanics(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			p := recover()
+			if p == nil {
+				return
+			}
+			if p == http.ErrAbortHandler { //nolint:errorlint // a sentinel net/http panics with, never wrapped
+				panic(p)
+			}
+			log.Printf("claude-mux-backend: panic serving %s %s: %v\n%s", r.Method, r.URL.Path, p, debug.Stack())
+			w.WriteHeader(http.StatusInternalServerError)
+		}()
+		next.ServeHTTP(w, r)
+	})
 }
 
 // bind reads the request's JSON body into v, or answers 400 and says so.
-func bind(c *gin.Context, v any) bool {
-	if err := c.ShouldBindJSON(v); err != nil {
-		respond(c, nil, err)
+func bind(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		respond(w, nil, err)
 		return false
 	}
 	return true
 }
 
+// check answers 400 with msg unless ok: a field the request must have.
+func check(w http.ResponseWriter, ok bool, msg string) bool {
+	if !ok {
+		respond(w, nil, errors.New(msg))
+	}
+	return ok
+}
+
 // respond writes v, or maps err to its status.
-func respond(c *gin.Context, v any, err error) {
+func respond(w http.ResponseWriter, v any, err error) {
 	switch {
 	case errors.Is(err, errNotFound):
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 	case err != nil:
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case v == nil:
-		c.Status(http.StatusNoContent)
+		w.WriteHeader(http.StatusNoContent)
 	default:
-		c.JSON(http.StatusOK, v)
+		writeJSON(w, http.StatusOK, v)
 	}
+}
+
+// writeJSON answers status with v as JSON.
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(data)
 }
 
 // StateView is the backend's whole state, as the page gets it.
@@ -123,30 +158,32 @@ func (h *Handler) snapshot() StateView {
 		Activate: h.m.Activated()}
 }
 
-func (h *Handler) state(c *gin.Context) { c.JSON(http.StatusOK, h.snapshot()) }
-
-// events streams the whole state on every change.
-func (h *Handler) events(c *gin.Context) {
-	stream.Events(c, &h.m.changes, func() any { return h.snapshot() })
+func (h *Handler) state(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, h.snapshot())
 }
 
-func (h *Handler) create(c *gin.Context) {
+// events streams the whole state on every change.
+func (h *Handler) events(w http.ResponseWriter, r *http.Request) {
+	stream.Events(w, r, &h.m.changes, func() any { return h.snapshot() })
+}
+
+func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Kind   Kind   `json:"kind" binding:"required"`
+		Kind   Kind   `json:"kind"`
 		Name   string `json:"name"`
 		Parent string `json:"parent"`
 		After  string `json:"after"` // a child of parent to go after; "" for its end
 		optionsRequest
 	}
-	if !bind(c, &req) {
+	if !bind(w, r, &req) || !check(w, req.Kind != "", "kind is required") {
 		return
 	}
 	s, err := h.m.Create(req.Kind, req.Name, req.Parent, req.After, req.options())
 	if err != nil {
-		respond(c, nil, err)
+		respond(w, nil, err)
 		return
 	}
-	respond(c, s.View(), nil)
+	respond(w, s.View(), nil)
 }
 
 // optionsRequest is a tab's Options as New tab and Tab settings send them:
@@ -164,116 +201,131 @@ func (r optionsRequest) options() Options {
 }
 
 // configure takes the tab's settings as Tab settings saves them.
-func (h *Handler) configure(c *gin.Context) {
+func (h *Handler) configure(w http.ResponseWriter, r *http.Request) {
 	var req optionsRequest
-	if bind(c, &req) {
-		respond(c, nil, h.m.Configure(c.Param("id"), req.options()))
+	if bind(w, r, &req) {
+		respond(w, nil, h.m.Configure(r.PathValue("id"), req.options()))
 	}
 }
 
-func (h *Handler) rename(c *gin.Context) {
+func (h *Handler) rename(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"name" binding:"required"`
+		Name string `json:"name"`
 	}
-	if bind(c, &req) {
-		respond(c, nil, h.m.Rename(c.Param("id"), req.Name))
+	if bind(w, r, &req) && check(w, req.Name != "", "name is required") {
+		respond(w, nil, h.m.Rename(r.PathValue("id"), req.Name))
 	}
 }
 
 // saveFile keeps a file dropped or pasted into a tab, and answers its path
 // for the page to type in. The body is JSON, as the hub requires of writes.
-func (h *Handler) saveFile(c *gin.Context) {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxFile*2)
+func (h *Handler) saveFile(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxFile*2)
 	var req struct {
-		Name string `json:"name" binding:"required"`
+		Name string `json:"name"`
 		Data []byte `json:"data"` // base64
 	}
-	if !bind(c, &req) {
+	if !bind(w, r, &req) || !check(w, req.Name != "", "name is required") {
 		return
 	}
-	path, err := h.m.SaveFile(c.Param("id"), req.Name, req.Data)
-	respond(c, gin.H{"path": path}, err)
+	path, err := h.m.SaveFile(r.PathValue("id"), req.Name, req.Data)
+	respond(w, map[string]string{"path": path}, err)
 }
 
 // dirs completes a directory path as it is typed in New tab: the
 // directories that the last part of prefix starts, here.
-func (h *Handler) dirs(c *gin.Context) {
-	c.JSON(http.StatusOK, completeDir(c.Query("prefix")))
+func (h *Handler) dirs(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, completeDir(r.URL.Query().Get("prefix")))
 }
 
-func (h *Handler) createGroup(c *gin.Context) {
+func (h *Handler) createGroup(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name   string `json:"name" binding:"required"`
+		Name   string `json:"name"`
 		Parent string `json:"parent"`
 		After  string `json:"after"`
 	}
-	if !bind(c, &req) {
+	if !bind(w, r, &req) || !check(w, req.Name != "", "name is required") {
 		return
 	}
 	g, err := h.m.CreateGroup(req.Name, req.Parent, req.After)
-	respond(c, g, err)
+	respond(w, g, err)
 }
 
-func (h *Handler) renameGroup(c *gin.Context) {
+func (h *Handler) renameGroup(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"name" binding:"required"`
+		Name string `json:"name"`
 	}
-	if !bind(c, &req) {
+	if !bind(w, r, &req) || !check(w, req.Name != "", "name is required") {
 		return
 	}
-	respond(c, nil, h.m.RenameGroup(c.Param("id"), req.Name))
+	respond(w, nil, h.m.RenameGroup(r.PathValue("id"), req.Name))
 }
 
-func (h *Handler) deleteGroup(c *gin.Context) { respond(c, nil, h.m.DeleteGroup(c.Param("id"))) }
+func (h *Handler) deleteGroup(w http.ResponseWriter, r *http.Request) {
+	respond(w, nil, h.m.DeleteGroup(r.PathValue("id")))
+}
 
 // move places a tab or a group: into parent, before or after one of its
 // children, or at its end.
-func (h *Handler) move(c *gin.Context) {
+func (h *Handler) move(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Parent string `json:"parent"`
 		Before string `json:"before"`
 		After  string `json:"after"`
 	}
-	if !bind(c, &req) {
+	if !bind(w, r, &req) {
 		return
 	}
-	respond(c, nil, h.m.Move(c.Param("id"), req.Parent, req.Before, req.After))
+	respond(w, nil, h.m.Move(r.PathValue("id"), req.Parent, req.Before, req.After))
 }
 
 // setGlobalMessage takes the message every tab gets before its own; the hub
 // sends it on every change.
-func (h *Handler) setGlobalMessage(c *gin.Context) {
+func (h *Handler) setGlobalMessage(w http.ResponseWriter, r *http.Request) {
 	var g StartupMessage
-	if bind(c, &g) {
+	if bind(w, r, &g) {
 		h.m.SetGlobalMessage(g)
-		respond(c, nil, nil)
+		respond(w, nil, nil)
 	}
 }
 
-func (h *Handler) checkClaude(c *gin.Context) { respond(c, h.m.CheckClaude(), nil) }
+func (h *Handler) checkClaude(w http.ResponseWriter, _ *http.Request) {
+	respond(w, h.m.CheckClaude(), nil)
+}
 
 // installClaude runs claude's official installer, which takes a while, and
 // streams its output as it comes. The install goes on if the page goes away.
-func (h *Handler) installClaude(c *gin.Context) {
-	out := stream.NewLines(c)
-	out.End(h.m.InstallClaude(context.WithoutCancel(c.Request.Context()), out))
+func (h *Handler) installClaude(w http.ResponseWriter, r *http.Request) {
+	out := stream.NewLines(w)
+	out.End(h.m.InstallClaude(context.WithoutCancel(r.Context()), out))
 }
 
-func (h *Handler) close(c *gin.Context)   { respond(c, nil, h.m.Close(c.Param("id"))) }
-func (h *Handler) start(c *gin.Context)   { respond(c, nil, h.m.Start(c.Param("id"))) }
-func (h *Handler) restart(c *gin.Context) { respond(c, nil, h.m.Restart(c.Param("id"))) }
-func (h *Handler) seen(c *gin.Context)    { respond(c, nil, h.m.MarkSeen(c.Param("id"))) }
+func (h *Handler) close(w http.ResponseWriter, r *http.Request) {
+	respond(w, nil, h.m.Close(r.PathValue("id")))
+}
+
+func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
+	respond(w, nil, h.m.Start(r.PathValue("id")))
+}
+
+func (h *Handler) restart(w http.ResponseWriter, r *http.Request) {
+	respond(w, nil, h.m.Restart(r.PathValue("id")))
+}
+
+func (h *Handler) seen(w http.ResponseWriter, r *http.Request) {
+	respond(w, nil, h.m.MarkSeen(r.PathValue("id")))
+}
 
 // term bridges a terminal in the page to a session's pty. The page sends
 // JSON text frames ({"t":"in","d":…} or {"t":"resize","c":…,"r":…}); the
 // backend sends the pty's raw output as binary frames.
-func (h *Handler) term(c *gin.Context) {
-	s, err := h.m.Get(c.Param("id"))
+func (h *Handler) term(w http.ResponseWriter, r *http.Request) {
+	s, err := h.m.Get(r.PathValue("id"))
 	if err != nil {
-		respond(c, nil, err)
+		respond(w, nil, err)
 		return
 	}
-	ws, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}

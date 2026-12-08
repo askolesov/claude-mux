@@ -9,8 +9,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"github.com/gin-gonic/gin"
 )
 
 // dial connects a browser tab's page to an address as this environment sees
@@ -20,11 +18,11 @@ import (
 // The 101 says in X-Dialed which IP and port it connected to: the hub dials
 // that for the page's later connections, so a site can't point its name at
 // another address between two of them (DNS rebinding).
-func (h *Handler) dial(c *gin.Context) {
-	addr := c.Query("addr")
+func (h *Handler) dial(w http.ResponseWriter, r *http.Request) {
+	addr := r.URL.Query().Get("addr")
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "addr must be host:port"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "addr must be host:port"})
 		return
 	}
 	d := net.Dialer{Timeout: 10 * time.Second}
@@ -33,10 +31,10 @@ func (h *Handler) dial(c *gin.Context) {
 	}
 	target, err := d.Dial("tcp", addr)
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
-	conn, buf, err := c.Writer.Hijack()
+	conn, buf, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		_ = target.Close()
 		return

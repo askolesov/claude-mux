@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/gin-gonic/gin"
 )
 
 // The tab commands (`claude-mux-backend tab …`, tabcmd.go) reach their own
@@ -20,10 +18,10 @@ import (
 
 // cliRoutes adds the tab commands' API to the hook port, under
 // /cli/<token>/.
-func cliRoutes(r *gin.Engine, m *Manager, token string) {
-	g := r.Group("/cli/:token", tokenOnly(token))
-	g.GET("/tabs", func(c *gin.Context) { respond(c, m.Tree(), nil) })
-	g.POST("/tabs", func(c *gin.Context) {
+func cliRoutes(mux *http.ServeMux, m *Manager, token string) {
+	handle := func(pattern string, f http.HandlerFunc) { mux.Handle(pattern, tokenOnly(token, f)) }
+	handle("GET /cli/{token}/tabs", func(w http.ResponseWriter, _ *http.Request) { respond(w, m.Tree(), nil) })
+	handle("POST /cli/{token}/tabs", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Kind    Kind   `json:"kind"`
 			Name    string `json:"name"`
@@ -36,12 +34,12 @@ func cliRoutes(r *gin.Engine, m *Manager, token string) {
 			Shell   string `json:"shell"`
 			URL     string `json:"url"`
 		}
-		if !bind(c, &req) {
+		if !bind(w, r, &req) {
 			return
 		}
 		parent, after, err := m.placeFor(req.Group, req.Top, req.Near)
 		if err != nil {
-			respond(c, nil, err)
+			respond(w, nil, err)
 			return
 		}
 		o := Options{Cwd: req.Cwd, Args: strings.Fields(req.Args), Shell: req.Shell, URL: req.URL,
@@ -51,153 +49,158 @@ func cliRoutes(r *gin.Engine, m *Manager, token string) {
 		}
 		s, err := m.Create(req.Kind, req.Name, parent, after, o)
 		if err != nil {
-			respond(c, nil, err)
+			respond(w, nil, err)
 			return
 		}
-		respond(c, s.View(), nil)
+		respond(w, s.View(), nil)
 	})
-	g.DELETE("/tabs/:ref", func(c *gin.Context) {
-		s, err := m.Find(c.Param("ref"))
+	handle("DELETE /cli/{token}/tabs/{ref}", func(w http.ResponseWriter, r *http.Request) {
+		s, err := m.Find(r.PathValue("ref"))
 		if err == nil {
 			err = m.Close(s.ID)
 		}
-		respond(c, nil, err)
+		respond(w, nil, err)
 	})
-	g.PUT("/tabs/:ref/name", func(c *gin.Context) {
+	handle("PUT /cli/{token}/tabs/{ref}/name", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Name string `json:"name" binding:"required"`
+			Name string `json:"name"`
 		}
-		if !bind(c, &req) {
+		if !bind(w, r, &req) || !check(w, req.Name != "", "name is required") {
 			return
 		}
-		s, err := m.Find(c.Param("ref"))
+		s, err := m.Find(r.PathValue("ref"))
 		if err == nil {
 			err = m.Rename(s.ID, req.Name)
 		}
-		respond(c, nil, err)
+		respond(w, nil, err)
 	})
-	g.POST("/tabs/:ref/send", func(c *gin.Context) {
+	handle("POST /cli/{token}/tabs/{ref}/send", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Text  string `json:"text"`
 			Enter bool   `json:"enter"`
 		}
-		if !bind(c, &req) {
+		if !bind(w, r, &req) {
 			return
 		}
-		s, err := m.Find(c.Param("ref"))
+		s, err := m.Find(r.PathValue("ref"))
 		if err == nil {
 			err = m.Send(s, req.Text, req.Enter)
 		}
-		respond(c, nil, err)
+		respond(w, nil, err)
 	})
-	g.GET("/tabs/:ref", func(c *gin.Context) {
-		s, err := m.Find(c.Param("ref"))
+	handle("GET /cli/{token}/tabs/{ref}", func(w http.ResponseWriter, r *http.Request) {
+		s, err := m.Find(r.PathValue("ref"))
 		if err != nil {
-			respond(c, nil, err)
+			respond(w, nil, err)
 			return
 		}
 		v := s.View()
-		respond(c, TabInfo{SessionView: v, Group: m.groupPath(v.Parent)}, nil)
+		respond(w, TabInfo{SessionView: v, Group: m.groupPath(v.Parent)}, nil)
 	})
-	g.PUT("/tabs/:ref/note", func(c *gin.Context) {
+	handle("PUT /cli/{token}/tabs/{ref}/note", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Note string `json:"note"`
 		}
-		if !bind(c, &req) {
+		if !bind(w, r, &req) {
 			return
 		}
-		s, err := m.Find(c.Param("ref"))
+		s, err := m.Find(r.PathValue("ref"))
 		if err == nil {
 			err = m.SetNote(s.ID, req.Note)
 		}
-		respond(c, nil, err)
+		respond(w, nil, err)
 	})
-	g.PUT("/tabs/:ref/place", func(c *gin.Context) {
+	handle("PUT /cli/{token}/tabs/{ref}/place", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Group  string `json:"group"`
 			Top    bool   `json:"top"`
 			Before string `json:"before"`
 			After  string `json:"after"`
 		}
-		if !bind(c, &req) {
+		if !bind(w, r, &req) {
 			return
 		}
-		respond(c, nil, m.MoveRef(c.Param("ref"), req.Group, req.Top, req.Before, req.After))
+		respond(w, nil, m.MoveRef(r.PathValue("ref"), req.Group, req.Top, req.Before, req.After))
 	})
-	g.PUT("/tabs/:ref/settings", func(c *gin.Context) {
+	handle("PUT /cli/{token}/tabs/{ref}/settings", func(w http.ResponseWriter, r *http.Request) {
 		var req SettingsPatch
-		if !bind(c, &req) {
+		if !bind(w, r, &req) {
 			return
 		}
-		s, err := m.Find(c.Param("ref"))
+		s, err := m.Find(r.PathValue("ref"))
 		if err == nil {
 			err = m.Patch(s.ID, req)
 		}
-		respond(c, nil, err)
+		respond(w, nil, err)
 	})
-	g.POST("/tabs/:ref/restart", func(c *gin.Context) {
-		s, err := m.Find(c.Param("ref"))
+	handle("POST /cli/{token}/tabs/{ref}/restart", func(w http.ResponseWriter, r *http.Request) {
+		s, err := m.Find(r.PathValue("ref"))
 		if err == nil && !s.Kind.process() {
 			err = errors.New("a browser tab runs nothing here: change its address with `tab set --url`")
 		}
 		if err == nil {
 			err = m.Restart(s.ID)
 		}
-		respond(c, nil, err)
+		respond(w, nil, err)
 	})
-	g.POST("/tabs/:ref/activate", func(c *gin.Context) {
-		s, err := m.Find(c.Param("ref"))
+	handle("POST /cli/{token}/tabs/{ref}/activate", func(w http.ResponseWriter, r *http.Request) {
+		s, err := m.Find(r.PathValue("ref"))
 		if err == nil {
 			m.Activate(s.ID)
 		}
-		respond(c, nil, err)
+		respond(w, nil, err)
 	})
-	g.POST("/groups", func(c *gin.Context) {
+	handle("POST /cli/{token}/groups", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Name  string `json:"name"`
 			Group string `json:"group"`
 			Top   bool   `json:"top"`
 			Near  string `json:"near"`
 		}
-		if !bind(c, &req) {
+		if !bind(w, r, &req) {
 			return
 		}
 		parent, after, err := m.placeFor(req.Group, req.Top, req.Near)
 		if err != nil {
-			respond(c, nil, err)
+			respond(w, nil, err)
 			return
 		}
 		grp, err := m.CreateGroup(req.Name, parent, after)
-		respond(c, grp, err)
+		respond(w, grp, err)
 	})
-	g.PUT("/groups/:ref/name", func(c *gin.Context) {
+	handle("PUT /cli/{token}/groups/{ref}/name", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Name string `json:"name" binding:"required"`
+			Name string `json:"name"`
 		}
-		if !bind(c, &req) {
+		if !bind(w, r, &req) || !check(w, req.Name != "", "name is required") {
 			return
 		}
-		grp, err := m.FindGroup(c.Param("ref"))
+		grp, err := m.FindGroup(r.PathValue("ref"))
 		if err == nil {
 			err = m.RenameGroup(grp.ID, req.Name)
 		}
-		respond(c, nil, err)
+		respond(w, nil, err)
 	})
-	g.DELETE("/groups/:ref", func(c *gin.Context) {
-		grp, err := m.FindGroup(c.Param("ref"))
+	handle("DELETE /cli/{token}/groups/{ref}", func(w http.ResponseWriter, r *http.Request) {
+		grp, err := m.FindGroup(r.PathValue("ref"))
 		if err == nil {
 			err = m.DeleteGroup(grp.ID)
 		}
-		respond(c, nil, err)
+		respond(w, nil, err)
 	})
-	g.GET("/tabs/:ref/screen", func(c *gin.Context) {
-		s, err := m.Find(c.Param("ref"))
+	handle("GET /cli/{token}/tabs/{ref}/screen", func(w http.ResponseWriter, r *http.Request) {
+		s, err := m.Find(r.PathValue("ref"))
 		if err != nil {
-			respond(c, nil, err)
+			respond(w, nil, err)
 			return
 		}
-		lines, _ := strconv.Atoi(c.DefaultQuery("lines", "40"))
-		c.String(http.StatusOK, s.Screen(lines))
+		q := r.URL.Query()
+		lines := 40
+		if q.Has("lines") {
+			lines, _ = strconv.Atoi(q.Get("lines"))
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(s.Screen(lines)))
 	})
 }
 
