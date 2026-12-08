@@ -36,6 +36,11 @@ The backend is pure Go (`CGO_ENABLED=0`), so one Linux file runs in any
 distro or container. The hub needs cgo for its window. Built without cgo,
 it opens the page in the browser instead.
 
+Both serve HTTP with the standard library's `http.ServeMux` (method and
+wildcard patterns), not a web framework: the backend is downloaded for
+every platform and copied into every environment on every release, and
+gin made it 22 MB instead of 8.
+
 ```
 cmd/hub/              main, the window (webview), Mac menus, notifications, Dock badge
 cmd/backend/          main, `claude-mux-backend hook` and `claude-mux-backend tab`
