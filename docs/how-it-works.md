@@ -148,6 +148,7 @@ And a backend's, under `/env/<id>`:
 | `POST /api/sessions` | new tab |
 | `PUT /api/sessions/:id` | Tab settings: directory, args, startup message; a terminal's shell; a browser tab's address |
 | `PUT /api/sessions/:id/name` | rename a tab (a Claude tab's through `/rename`, see Names) |
+| `PUT /api/sessions/:id/note` | `{note}`: the text after a tab's name, as `tab note` sets it; the window sends what a browser tab's page asked for (`window.claudeMux.note`) |
 | `PUT /api/global-message` | the global startup message, from the hub on every change |
 | `POST /api/groups`, `PUT /api/groups/:id`, `DELETE /api/groups/:id` | new group, rename, delete (its contents move up) |
 | `PUT /api/nodes/:id/place` | move a tab or a group: `{parent, before \| after}` |
@@ -474,6 +475,30 @@ sequenceDiagram
   own frames, acts only on the keys on that list, and only from the
   selected tab's frame while it has the focus. ⌘W pressed in a page does
   nothing: click the sidebar first.
+- A page in a tab's frame finds `window.claudeMux`, which the agent
+  defines before the page's own scripts run, fixed (not writable, not
+  configurable), and only in a framed page: the same page opened in the
+  browser has none. `claudeMux.version` is the app's version without the
+  `v` (`"0.8.0-rc.14"`; the hub writes it into the agent as it does the
+  cookie prefix), `claudeMux.can` says what the page may ask for, and
+  `claudeMux.note(text)` sets the tab's note (`""` clears it), the same
+  note `tab note` sets. The agent sends at most one note a second, the
+  latest, and none it sent already; the window takes a note only from a
+  tab's own frame on that tab's proxy origin, for that tab, makes it one
+  line of at most 200 characters, sends at most one a second and none the
+  tab has already, and shows it escaped like any note. A page can't set
+  another tab's note, and a site the frame followed a link to outside the
+  proxy can't set any. A page framed inside the tab's page has
+  `claudeMux` too, but its notes go to that page, not the window.
+- Every browser tab's page runs, shown or not: the window loads each in a
+  hidden frame when it starts and as soon as a tab appears in its state
+  (a bot's `tab new browser` that doesn't switch to it included), in every
+  environment, so a page keeps its note current without a click. A hidden
+  frame takes neither the focus nor the selection; selecting the tab only
+  shows it, or loads it again if its environment wasn't ready the first
+  time. Each window runs its own copy of the page, so two windows may
+  both send the same note; the second changes nothing (the backend saves
+  and announces only a note that differs).
 - The address line shows the real address, and only an address on the
   proxy's own origin counts: a page can't put another origin in the
   address line (or in Copy address and Open in default browser). Typing

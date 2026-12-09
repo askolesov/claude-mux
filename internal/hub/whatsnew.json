@@ -6,6 +6,6 @@
       { "icon": "claude", "title": "Claude in any terminal tab", "text": "Type claude in a terminal tab and the tab shows whether it is working or ready while it runs." },
       { "icon": "term", "title": "Keys for every new tab", "text": "⌥N opens Claude, ⌥T a terminal, ⌥B a browser tab, next to the one you're in." }
     ],
-    "more": "Also: a resizable sidebar, going back to an earlier version from Settings › Updates, and tab commands for Claude to move tabs, manage groups, set startup messages and show a note after a tab's name."
+    "more": "Also: a resizable sidebar, going back to an earlier version from Settings › Updates, and tab commands for Claude to move tabs, manage groups, set startup messages and show a note after a tab's name, which a page in a browser tab can set for its own tab too (window.claudeMux.note)."
   }
 ]

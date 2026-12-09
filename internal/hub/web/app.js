@@ -901,6 +901,7 @@ async function openPage(key, url, { fresh = false } = {}) {
   v.loading = true;
   v.heard = false;
   v.away = false;
+  v.failed = false;
   v.href = url;
   render();
   try {
@@ -913,6 +914,7 @@ async function openPage(key, url, { fresh = false } = {}) {
     v.frame.src = local;
   } catch (err) {
     v.loading = false;
+    v.failed = true;
     // The frame is white: the light theme's colours, as the proxy's own error page (browse.go).
     v.frame.srcdoc = `<body style="font:14px system-ui;margin:0;padding:32px;color:#1D2129;background:#FFFFFF">${esc(err.message)}</body>`;
     render();
@@ -1008,6 +1010,34 @@ window.addEventListener("message", (e) => {
   render();
 });
 
+// A browser tab's page sets its tab's note (window.claudeMux.note,
+// page-agent.js). Taken only from a tab's own frame, while it shows a page
+// of the tab's proxy, and only for that tab: a page can't touch another
+// tab, nor a site the frame went to outside the proxy. The note is text as
+// `tab note` takes it, one line of at most NOTE_MAX characters, and shows
+// escaped like any other (noteOf). At most one a second goes to the
+// backend, the latest, and none that is the tab's note already.
+const NOTE_MAX = 200; // backend.MaxNote
+const NOTE_EVERY = 1000;
+const cleanNote = (s) => Array.from(String(s ?? "").replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim()).slice(0, NOTE_MAX).join("").trim();
+window.addEventListener("message", (e) => {
+  if (!e.data || e.data.claudeMux !== "note") return;
+  const v = [...views.values()].find((x) => x.frame.contentWindow === e.source);
+  if (!v || !v.local || e.origin !== v.local) return;
+  v.noteWant = cleanNote(e.data.text);
+  if (v.noteTimer) return;
+  v.noteTimer = setTimeout(() => sendNote(v), Math.max(0, (v.noteAt || 0) + NOTE_EVERY - Date.now()));
+});
+async function sendNote(v) {
+  v.noteTimer = 0;
+  const t = tab(v.key);
+  if (!t || t.kind !== "browser" || views.get(v.key) !== v || (t.note || "") === v.noteWant) return;
+  v.noteAt = Date.now();
+  try {
+    await api(t.env, "PUT", `/api/sessions/${t.id}/note`, { note: v.noteWant });
+  } catch { /* the tab or its environment is gone: nothing to show it on */ }
+}
+
 function fitSelected() {
   terms.get(selected)?.fit.fit();
 }
@@ -1040,6 +1070,9 @@ function select(key) {
     const v = ensureView(key);
     v.el.classList.add("shown");
     v.fresh = false;
+    // Loaded in the background while its environment wasn't ready: try
+    // again now that it is looked at.
+    if (v.failed) openPage(key, v.href || t.url);
   } else {
     const term = ensureTerm(key);
     term.el.classList.add("shown");
@@ -1132,6 +1165,11 @@ function refresh() {
   tabs = envs.flatMap((e) => sessionsOf(e.id).map((s) => ({ ...s, env: e.id, key: e.id + "/" + s.id })));
   for (const key of [...terms.keys()]) if (!tab(key)) dropTerm(key);
   for (const key of [...views.keys()]) if (!tab(key)) dropView(key);
+  // Every browser tab's page runs, shown or not, from the window's start
+  // and from the moment a tab appears (a bot's `tab new browser`): a page
+  // keeps its tab's note current (window.claudeMux.note) without a click.
+  // Hidden, it takes neither the focus nor the selection.
+  for (const t of tabs) if (t.kind === "browser") ensureView(t.key);
   if (selected && !tab(selected)) {
     selected = null;
     $("placeholder").style.display = "";

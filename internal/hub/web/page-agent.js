@@ -56,6 +56,44 @@
     }
   });
 })();
+// window.claudeMux: what the page itself may ask of claude-mux, there only
+// in a page framed in a browser tab (not in one opened in the browser):
+//   claudeMux.version     the app's version, "0.8.0"
+//   claudeMux.can.note    true: note() is there
+//   claudeMux.note(text)  sets this tab's note, shown after its name; "" clears it
+// Defined before the page's own scripts run, and fixed: a page can't
+// replace it or make another look like it. The window trusts it no further
+// than the agent: it takes a note only from a tab's own frame, for that tab
+// (app.js).
+(() => {
+  if (window.parent === window || Object.getOwnPropertyDescriptor(window, "claudeMux")) return;
+  // The note sent last, and at most one a second: a page may set it on
+  // every tick of a timer. The latest asked for goes out when the second
+  // is over.
+  const EVERY = 1000;
+  let sent = null, want = null, last = 0, timer = 0;
+  const flush = () => {
+    timer = 0;
+    if (want === sent) return;
+    sent = want;
+    last = Date.now();
+    try {
+      window.parent.postMessage({ claudeMux: "note", text: sent }, "*");
+    } catch { /* the window is gone */ }
+  };
+  const api = Object.freeze({
+    version: "__CLAUDE_MUX_VERSION__",
+    can: Object.freeze({ note: true }),
+    note(text) {
+      want = text === undefined || text === null ? "" : String(text);
+      if (timer) return;
+      const wait = last + EVERY - Date.now();
+      if (wait <= 0) flush();
+      else timer = setTimeout(flush, wait);
+    },
+  });
+  Object.defineProperty(window, "claudeMux", { value: api, enumerable: false, writable: false, configurable: false });
+})();
 // The page's cookies, as its site set them: the proxy gives every cookie of
 // its site a prefix of its own in the browser, since all the proxies share
 // 127.0.0.1's cookies (browse.go). document.cookie shows the page only its
