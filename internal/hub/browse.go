@@ -77,6 +77,21 @@ const cookiePlaceholder = "__CLAUDE_MUX_COOKIE_PREFIX__"
 // a page reads as window.claudeMux.version: a JSON string in its place.
 const versionPlaceholder = `"__CLAUDE_MUX_VERSION__"`
 
+// proxyErrorHeader marks the proxy's own error page (startPage's
+// ErrorHandler), so the page's retry (retryJS) can tell it from the site's
+// answer.
+const proxyErrorHeader = "X-Claude-Mux-Proxy-Error"
+
+// retryJS is the proxy's error page trying its address again: it asks for
+// it every 2, 4, 8… up to 30 seconds and reloads once the site answers. It
+// asks in the background rather than reloading the page each time, so a
+// tab whose site is down doesn't count as a page that loaded again
+// (app.js's fresh) on every try, only once its page is there.
+const retryJS = `<script>(()=>{let wait=2000;const again=()=>setTimeout(async()=>{` +
+	`try{const r=await fetch(location.href,{cache:"no-store",credentials:"same-origin"});` +
+	`if(!r.headers.has("` + proxyErrorHeader + `")){location.reload();return}}catch{}` +
+	`wait=Math.min(wait*2,30000);again()},wait);again()})()</script>`
+
 // pageIdle is how long a page proxy that no tab is at stays after its last
 // request: a tab just opened may not be in its backend's state yet, and a
 // page reloaded after a redirect to another origin is at that origin's.
@@ -357,13 +372,24 @@ func startPage(e *Env, target *url.URL, version string) (*page, error) {
 		// The error shows in the tab's frame, which is white like a page
 		// with no colours of its own: dark text, the light theme's
 		// (style.css), as app.js's own error page in the frame.
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+		//
+		// A page that couldn't be opened tries again by itself (retryJS):
+		// a browser tab's page runs in the background from the window's
+		// start, often before its site is up (a bot's panel), and nobody
+		// would reload it.
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set(proxyErrorHeader, "1")
 			w.WriteHeader(http.StatusBadGateway)
+			retry, again := "", ""
+			if r.Method == http.MethodGet {
+				retry, again = retryJS, "<p>Trying again…</p>"
+			}
 			_, _ = fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><script src="%s"></script>`+
 				`<body style="font:14px system-ui;margin:0;padding:32px;color:#626A7A;background:#FFFFFF">`+
-				`<p style="color:#1D2129">Can't open %s from %s.</p><p>%s</p>`, agentPath,
-				htmlEscape(target.Host), htmlEscape(e.Config().Name), htmlEscape(err.Error()))
+				`<p style="color:#1D2129">Can't open %s from %s.</p><p>%s</p>%s%s`, agentPath,
+				htmlEscape(target.Host), htmlEscape(e.Config().Name), htmlEscape(err.Error()), again, retry)
 		},
 		FlushInterval: -1,
 	}

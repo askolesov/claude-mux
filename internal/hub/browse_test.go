@@ -152,6 +152,64 @@ func TestBrowseNothingListening(t *testing.T) {
 	}
 }
 
+// A page whose site isn't up yet (a bot's panel when the window starts)
+// tries again by itself: the error page carries the retry and the header
+// it waits to stop seeing, and the same address gives the site's page once
+// the site is up. A write isn't sent again.
+func TestBrowseErrorPageRetries(t *testing.T) {
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	e := connectedEnv(t)
+	var ps pages
+	defer ps.close(nil)
+	local, err := ps.open(e, "http://"+addr+"/panel?k=1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := browser()
+	res, err := c.Get(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusBadGateway || res.Header.Get(proxyErrorHeader) == "" || !strings.Contains(string(body), retryJS) {
+		t.Fatalf("down: %d %q %s", res.StatusCode, res.Header.Get(proxyErrorHeader), body)
+	}
+	page := res.Request.URL.String() // where the entry address led
+
+	post, err := c.Post(page, "text/plain", strings.NewReader("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(post.Body)
+	_ = post.Body.Close()
+	if post.StatusCode != http.StatusBadGateway || strings.Contains(string(body), retryJS) {
+		t.Errorf("a write's error page retries: %d %s", post.StatusCode, body)
+	}
+
+	ln, err = net.Listen("tcp", addr)
+	if err != nil {
+		t.Skipf("the port was taken meanwhile: %v", err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<html><head></head><body>panel</body></html>")
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	defer func() { _ = srv.Close() }()
+	res, err = c.Get(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK || res.Header.Get(proxyErrorHeader) != "" || !strings.Contains(string(body), "panel") {
+		t.Errorf("up: %d %q %s", res.StatusCode, res.Header.Get(proxyErrorHeader), body)
+	}
+}
+
 // A site's name is resolved once per proxy: a site that points its name at
 // another address after the first connection (DNS rebinding) still gets
 // every later connection at the first one's.
