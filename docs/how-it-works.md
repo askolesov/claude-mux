@@ -490,6 +490,15 @@ sequenceDiagram
   another tab's note, and a site the frame followed a link to outside the
   proxy can't set any. A page framed inside the tab's page has
   `claudeMux` too, but its notes go to that page, not the window.
+- Every browser tab's page runs, shown or not: the window loads each in a
+  hidden frame when it starts and as soon as a tab appears in its state
+  (a bot's `tab new browser` that doesn't switch to it included), in every
+  environment, so a page keeps its note current without a click. A hidden
+  frame takes neither the focus nor the selection; selecting the tab only
+  shows it, or loads it again if its environment wasn't ready the first
+  time. Each window runs its own copy of the page, so two windows may
+  both send the same note; the second changes nothing (the backend saves
+  and announces only a note that differs).
 - The address line shows the real address, and only an address on the
   proxy's own origin counts: a page can't put another origin in the
   address line (or in Copy address and Open in default browser). Typing

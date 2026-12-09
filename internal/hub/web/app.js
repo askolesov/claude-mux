@@ -901,6 +901,7 @@ async function openPage(key, url, { fresh = false } = {}) {
   v.loading = true;
   v.heard = false;
   v.away = false;
+  v.failed = false;
   v.href = url;
   render();
   try {
@@ -913,6 +914,7 @@ async function openPage(key, url, { fresh = false } = {}) {
     v.frame.src = local;
   } catch (err) {
     v.loading = false;
+    v.failed = true;
     // The frame is white: the light theme's colours, as the proxy's own error page (browse.go).
     v.frame.srcdoc = `<body style="font:14px system-ui;margin:0;padding:32px;color:#1D2129;background:#FFFFFF">${esc(err.message)}</body>`;
     render();
@@ -1068,6 +1070,9 @@ function select(key) {
     const v = ensureView(key);
     v.el.classList.add("shown");
     v.fresh = false;
+    // Loaded in the background while its environment wasn't ready: try
+    // again now that it is looked at.
+    if (v.failed) openPage(key, v.href || t.url);
   } else {
     const term = ensureTerm(key);
     term.el.classList.add("shown");
@@ -1160,6 +1165,11 @@ function refresh() {
   tabs = envs.flatMap((e) => sessionsOf(e.id).map((s) => ({ ...s, env: e.id, key: e.id + "/" + s.id })));
   for (const key of [...terms.keys()]) if (!tab(key)) dropTerm(key);
   for (const key of [...views.keys()]) if (!tab(key)) dropView(key);
+  // Every browser tab's page runs, shown or not, from the window's start
+  // and from the moment a tab appears (a bot's `tab new browser`): a page
+  // keeps its tab's note current (window.claudeMux.note) without a click.
+  // Hidden, it takes neither the focus nor the selection.
+  for (const t of tabs) if (t.kind === "browser") ensureView(t.key);
   if (selected && !tab(selected)) {
     selected = null;
     $("placeholder").style.display = "";
