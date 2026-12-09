@@ -322,6 +322,29 @@ func TestBrowseCookiesKeepToTheirSite(t *testing.T) {
 	}
 }
 
+// The agent tells the page the app's version (window.claudeMux.version) as
+// a JS string, whatever the version holds.
+func TestAgentVersion(t *testing.T) {
+	for version, want := range map[string]string{
+		"0.8.0-rc.14":   `version: "0.8.0-rc.14",`,
+		"dev":           `version: "dev",`,
+		`a"</script>\b`: `version: "a\"\u003c/script\u003e\\b",`,
+	} {
+		agent := string(agentFor("cmxab~", version))
+		if strings.Contains(agent, "__CLAUDE_MUX_") || !strings.Contains(agent, want) {
+			t.Errorf("%q: no %s in the agent", version, want)
+		}
+	}
+	// What the hub serves: its version without the v.
+	h, err := New(t.TempDir(), Backends{Version: "v0.8.0-rc.14"}, Connectors{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.pages.version != "0.8.0-rc.14" {
+		t.Errorf("pages get version %q", h.pages.version)
+	}
+}
+
 // A site's cookies are kept by the environment's id: a login outlives a
 // rename of the environment and a new proxy port, and another environment's
 // proxy for the same origin doesn't get it.

@@ -33,6 +33,7 @@ func NewHandler(m *Manager) http.Handler {
 	mux.HandleFunc("POST /api/sessions", h.create)
 	mux.HandleFunc("PUT /api/sessions/{id}", h.configure)
 	mux.HandleFunc("PUT /api/sessions/{id}/name", h.rename)
+	mux.HandleFunc("PUT /api/sessions/{id}/note", h.note)
 	mux.HandleFunc("DELETE /api/sessions/{id}", h.close)
 	mux.HandleFunc("POST /api/sessions/{id}/start", h.start)
 	mux.HandleFunc("POST /api/sessions/{id}/restart", h.restart)
@@ -214,6 +215,17 @@ func (h *Handler) rename(w http.ResponseWriter, r *http.Request) {
 	}
 	if bind(w, r, &req) && check(w, req.Name != "", "name is required") {
 		respond(w, nil, h.m.Rename(r.PathValue("id"), req.Name))
+	}
+}
+
+// note sets the text shown after a tab's name, as `tab note` does: the
+// window sends what a browser tab's page asked for (window.claudeMux.note).
+func (h *Handler) note(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Note string `json:"note"`
+	}
+	if bind(w, r, &req) {
+		respond(w, nil, h.m.SetNote(r.PathValue("id"), req.Note))
 	}
 }
 

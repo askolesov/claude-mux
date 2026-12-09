@@ -105,3 +105,39 @@ func TestStatuses(t *testing.T) {
 		}
 	}
 }
+
+// The page sets a browser tab's note as `tab note` does (what the tab's
+// page asks for, window.claudeMux.note): the same checks, and "" clears it.
+func TestPageSetsNote(t *testing.T) {
+	m := newTestManager(t)
+	b, err := m.Create(KindBrowser, "b", "", "", Options{URL: "http://localhost:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := m.Create(KindBrowser, "other", "", "", Options{URL: "http://localhost:2"})
+	put := func(id, body string) int {
+		rec := httptest.NewRecorder()
+		NewHandler(m).ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/sessions/"+id+"/note", strings.NewReader(body)))
+		return rec.Code
+	}
+	if code := put(b.ID, `{"note":" 3 open "}`); code != http.StatusNoContent || b.View().Note != "3 open" {
+		t.Errorf("set: %d, note %q", code, b.View().Note)
+	}
+	if other.View().Note != "" {
+		t.Errorf("another tab got the note: %q", other.View().Note)
+	}
+	if code := put(b.ID, `{"note":"<b>x</b>"}`); code != http.StatusNoContent || b.View().Note != "<b>x</b>" {
+		t.Errorf("markup is kept as text, to show escaped: %d, note %q", code, b.View().Note)
+	}
+	for _, body := range []string{`{"note":"a\nb"}`, `{"note":"` + strings.Repeat("x", MaxNote+1) + `"}`, ``} {
+		if code := put(b.ID, body); code != http.StatusBadRequest || b.View().Note != "<b>x</b>" {
+			t.Errorf("%.20s: %d, note %q", body, code, b.View().Note)
+		}
+	}
+	if code := put("nope", `{"note":"x"}`); code != http.StatusNotFound {
+		t.Errorf("unknown tab: %d", code)
+	}
+	if code := put(b.ID, `{"note":""}`); code != http.StatusNoContent || b.View().Note != "" {
+		t.Errorf("clear: %d, note %q", code, b.View().Note)
+	}
+}

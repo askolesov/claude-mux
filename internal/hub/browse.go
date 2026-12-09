@@ -73,6 +73,10 @@ const enterFor = 2 * time.Minute
 // cookiePlaceholder is where page-agent.js gets its proxy's cookie prefix.
 const cookiePlaceholder = "__CLAUDE_MUX_COOKIE_PREFIX__"
 
+// versionPlaceholder is where page-agent.js gets the app's version, which
+// a page reads as window.claudeMux.version: a JSON string in its place.
+const versionPlaceholder = `"__CLAUDE_MUX_VERSION__"`
+
 // pageIdle is how long a page proxy that no tab is at stays after its last
 // request: a tab just opened may not be in its backend's state yet, and a
 // page reloaded after a redirect to another origin is at that origin's.
@@ -109,6 +113,8 @@ type page struct {
 // pages are the page proxies the hub runs, by environment and origin, and
 // the ones a hard reload replaced (open), which tabs may still be at.
 type pages struct {
+	version string // the app's, without the v: what pages read (window.claudeMux.version)
+
 	mu      sync.Mutex
 	all     map[string]*page
 	retired []*page
@@ -140,7 +146,7 @@ func (ps *pages) open(e *Env, raw string, fresh bool) (string, error) {
 	defer ps.mu.Unlock()
 	p := ps.all[key]
 	if p == nil || fresh {
-		started, err := startPage(e, &url.URL{Scheme: u.Scheme, Host: u.Host})
+		started, err := startPage(e, &url.URL{Scheme: u.Scheme, Host: u.Host}, ps.version)
 		if err != nil {
 			return "", err
 		}
@@ -305,7 +311,15 @@ func (h *Hub) pagesInUse() map[string]bool {
 	return used
 }
 
-func startPage(e *Env, target *url.URL) (*page, error) {
+// agentFor is page-agent.js for a proxy: its cookie prefix and the app's
+// version in place of their placeholders.
+func agentFor(cookies, version string) []byte {
+	v, _ := json.Marshal(version) // a string always marshals
+	agent := bytes.Replace(pageAgent, []byte(cookiePlaceholder), []byte(cookies), 1)
+	return bytes.Replace(agent, []byte(versionPlaceholder), v, 1)
+}
+
+func startPage(e *Env, target *url.URL, version string) (*page, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -321,7 +335,7 @@ func startPage(e *Env, target *url.URL) (*page, error) {
 		TLSHandshakeTimeout: 10 * time.Second,
 		ForceAttemptHTTP2:   false,
 	}
-	p.agent = bytes.Replace(pageAgent, []byte(cookiePlaceholder), []byte(p.cookies), 1)
+	p.agent = agentFor(p.cookies, version)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)

@@ -1008,6 +1008,34 @@ window.addEventListener("message", (e) => {
   render();
 });
 
+// A browser tab's page sets its tab's note (window.claudeMux.note,
+// page-agent.js). Taken only from a tab's own frame, while it shows a page
+// of the tab's proxy, and only for that tab: a page can't touch another
+// tab, nor a site the frame went to outside the proxy. The note is text as
+// `tab note` takes it, one line of at most NOTE_MAX characters, and shows
+// escaped like any other (noteOf). At most one a second goes to the
+// backend, the latest, and none that is the tab's note already.
+const NOTE_MAX = 200; // backend.MaxNote
+const NOTE_EVERY = 1000;
+const cleanNote = (s) => Array.from(String(s ?? "").replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim()).slice(0, NOTE_MAX).join("").trim();
+window.addEventListener("message", (e) => {
+  if (!e.data || e.data.claudeMux !== "note") return;
+  const v = [...views.values()].find((x) => x.frame.contentWindow === e.source);
+  if (!v || !v.local || e.origin !== v.local) return;
+  v.noteWant = cleanNote(e.data.text);
+  if (v.noteTimer) return;
+  v.noteTimer = setTimeout(() => sendNote(v), Math.max(0, (v.noteAt || 0) + NOTE_EVERY - Date.now()));
+});
+async function sendNote(v) {
+  v.noteTimer = 0;
+  const t = tab(v.key);
+  if (!t || t.kind !== "browser" || views.get(v.key) !== v || (t.note || "") === v.noteWant) return;
+  v.noteAt = Date.now();
+  try {
+    await api(t.env, "PUT", `/api/sessions/${t.id}/note`, { note: v.noteWant });
+  } catch { /* the tab or its environment is gone: nothing to show it on */ }
+}
+
 function fitSelected() {
   terms.get(selected)?.fit.fit();
 }

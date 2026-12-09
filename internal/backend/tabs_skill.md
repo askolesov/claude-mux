@@ -16,6 +16,11 @@ in). Run it with the Bash tool, quoting the variable.
   `tab info` is this tab alone (its name, note, group, session, settings).
 - `tab note self "TEXT"` shows TEXT after this tab's name, `name (TEXT)`;
   `tab note self ""` clears it. The name itself is untouched.
+  A page shown in a browser tab can set its own tab's note itself: there
+  `window.claudeMux` is defined (and only there), and
+  `window.claudeMux.note("3 open")` sets it (`""` clears it); check
+  `window.claudeMux?.can?.note` first. `window.claudeMux.version` is the
+  app's version.
 - A new tab goes next to this one, in its group, unless --group or --top
   says otherwise; a terminal or Claude tab starts in this session's
   directory unless --cwd says otherwise.

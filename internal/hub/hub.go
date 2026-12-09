@@ -65,6 +65,7 @@ func New(stateDir string, backends Backends, connectors Connectors, defaultCwd s
 	h := &Hub{stateDir: stateDir, st: st, version: backends.Version,
 		backends: backends, connectors: connectors, defaultCwd: defaultCwd}
 	h.updates = newUpdater(st, stateDir, backends.Version, h.changes.Notify)
+	h.pages.version = strings.TrimPrefix(backends.Version, "v")
 	for _, cfg := range st.get().Environments {
 		h.envs = append(h.envs, h.newEnv(cfg))
 	}
